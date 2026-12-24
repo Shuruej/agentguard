@@ -43,6 +43,9 @@ npm test
 ```bash
 node dist/cli.js init --config agentguard.config.json
 # Edit targetUrl and verifiedKeys in the generated file.
+node dist/cli.js doctor --config agentguard.config.json
+# Machine-readable output for scripts and AI agents:
+node dist/cli.js doctor --config agentguard.config.json --json
 node dist/cli.js start --config agentguard.config.json
 ```
 
