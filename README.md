@@ -1,8 +1,12 @@
-# AgentGuard v1.0.0-rc.1
+﻿# AgentGuard
 
-> A MIT-licensed reverse proxy and Node.js middleware that applies deterministic
-> request controls to SaaS APIs and HTTP-based MCP servers used by AI agents.
+**Deterministic safety and resource controls for AI agents.**
 
+AgentGuard is a self-hosted HTTP reverse proxy and Node.js middleware that sits between AI agents and the APIs or HTTP-based MCP servers they use. It applies predictable controls to repeated actions, request volume, daily spend, and configured validation rules, without requiring an LLM in the enforcement path.
+
+> **Release candidate:** `v1.0.0-rc.1` · **License:** MIT · **Status:** seeking independent developer testing
+
+This is an early release candidate, not a security-certified product. The current test suite and official MCP SDK integration test pass, but independent security review is still needed.
 Drop AgentGuard in front of **any backend/API or HTTP MCP server**:
 
 - **Standalone reverse proxy:** `agentguard start --config agentguard.config.json`
@@ -99,6 +103,17 @@ Treat upstreams and credentials accordingly.
 
 ---
 
+## Help test the release candidate
+
+If you build MCP servers or agent-driven APIs, please try AgentGuard against a local test service before using it with production credentials or consequential operations.
+
+1. Install dependencies and run the build and automated tests.
+2. Start with `observe` mode and run `agentguard doctor`.
+3. Route a local HTTP API or Streamable HTTP MCP server through AgentGuard.
+4. Exercise normal calls, repeated mutating calls, retries, rate limits, budget limits, webhook rejection, and upstream failures.
+5. Report reproducible bugs, compatibility problems, false positives, latency, and bypass paths through GitHub Issues.
+
+Please include your Node.js version, operating system, minimal configuration, reproduction steps, and redacted logs. Never include API keys, tokens, customer data, or production secrets.
 ## License
 
 MIT
