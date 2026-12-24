@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
+import { canonicalizePath } from "./detectors.js";
 
 export interface ValidationConfig {
   action: "block" | "webhook";
@@ -19,6 +20,7 @@ export interface RouteConfig {
 export interface AgentGuardConfig {
   mode: "observe" | "enforce";
   targetUrl: string;
+  defaultPolicy?: "allow" | "deny";
   listenPort?: number;
   listenHost?: string;
   verifiedKeys?: string[];
@@ -39,6 +41,7 @@ export function defaultConfig(): AgentGuardConfig {
   return {
     mode: "enforce",
     targetUrl: "http://127.0.0.1:3000",
+    defaultPolicy: "allow",
     listenPort: 8080,
     listenHost: "127.0.0.1",
     verifiedKeys: ["ag_verified_key_change_me"],
@@ -72,12 +75,19 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+function rejectUnknownKeys(value: Record<string, unknown>, allowed: readonly string[], prefix: string, errors: string[]): void {
+  const known = new Set(allowed);
+  for (const key of Object.keys(value)) if (!known.has(key)) errors.push(`${prefix}${key} is unknown`);
+}
+
 export function validateConfig(raw: unknown): AgentGuardConfig {
   if (!isRecord(raw)) throw new Error("config must be a JSON object");
   const r = raw;
   const errors: string[] = [];
+  rejectUnknownKeys(r, ["mode","targetUrl","defaultPolicy","listenPort","listenHost","verifiedKeys","agentIdHeader","dailyBudgetUsd","windowSec","maxSimilarCalls","similarityThreshold","writeDedupWindowSec","routes","mcp","inspectionToken","dbPath","upstreamTimeoutMs"], "", errors);
 
   const mode = r.mode;
+  if (r.defaultPolicy !== undefined && r.defaultPolicy !== "allow" && r.defaultPolicy !== "deny") errors.push('defaultPolicy must be "allow" or "deny"');
   if (mode !== "observe" && mode !== "enforce") {
     errors.push('mode must be "observe" or "enforce"');
   }
@@ -132,6 +142,12 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
           errors.push(`routes[${i}] must be an object`);
           return;
         }
+        rejectUnknownKeys(rt, ["path","method","maxPerWindow","windowSec","costPerCallUsd","validation"], `routes[${i}].`, errors);
+        let canonicalRoutePath = "";
+        if (typeof rt.path === "string") {
+          try { canonicalRoutePath = canonicalizePath(rt.path); }
+          catch (error) { errors.push(`routes[${i}].path is invalid: ${(error as Error).message}`); canonicalRoutePath = rt.path; }
+        }
         if (typeof rt.path !== "string" || rt.path.length === 0) {
           errors.push(`routes[${i}].path must be a non-empty string`);
         }
@@ -151,6 +167,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
             errors.push(`routes[${i}].validation must be an object`);
           } else {
             const vv = rt.validation;
+            rejectUnknownKeys(vv, ["action","webhookUrl","timeoutMs"], `routes[${i}].validation.`, errors);
             if (vv.action !== "block" && vv.action !== "webhook") {
               errors.push(`routes[${i}].validation.action must be "block" or "webhook"`);
             }
@@ -173,7 +190,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
         }
 
         routes.push({
-          path: typeof rt.path === "string" ? rt.path : "",
+          path: canonicalRoutePath,
           method: typeof rt.method === "string" ? rt.method : undefined,
           maxPerWindow: typeof rt.maxPerWindow === "number" ? rt.maxPerWindow : undefined,
           windowSec: typeof rt.windowSec === "number" ? rt.windowSec : undefined,
@@ -187,8 +204,9 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
   if (r.mcp !== undefined) {
     if (!isRecord(r.mcp)) {
       errors.push("mcp must be an object");
-    } else if (r.mcp.enabled !== undefined && typeof r.mcp.enabled !== "boolean") {
-      errors.push("mcp.enabled must be a boolean");
+    } else {
+      rejectUnknownKeys(r.mcp, ["enabled"], "mcp.", errors);
+      if (r.mcp.enabled !== undefined && typeof r.mcp.enabled !== "boolean") errors.push("mcp.enabled must be a boolean");
     }
   }
 
@@ -201,6 +219,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
   return {
     mode: mode as "observe" | "enforce",
     targetUrl: targetUrl as string,
+    defaultPolicy: r.defaultPolicy === "deny" ? "deny" : "allow",
     listenPort: typeof r.listenPort === "number" ? r.listenPort : 8080,
     listenHost: typeof r.listenHost === "string" ? r.listenHost : "127.0.0.1",
     verifiedKeys: Array.isArray(r.verifiedKeys) ? (r.verifiedKeys as string[]) : [],

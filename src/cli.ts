@@ -40,7 +40,7 @@ function parseArgs(argv: string[]): ParsedArgs {
 }
 
 function printUsage(): void {
-  console.log(`AgentGuard v1.0.0-rc.1
+  console.log(`AgentGuard v1.0.0-rc.2
 
 Usage:
   agentguard init    [--config agentguard.config.json]
@@ -159,8 +159,10 @@ async function runDoctor(configPath: string, jsonOutput: boolean): Promise<void>
     }
   }
 
+  add("default-policy", config.defaultPolicy === "deny" ? "pass" : "warn",
+    config.defaultPolicy === "deny" ? "Unmatched routes are denied" : "defaultPolicy=allow: unmatched routes pass without route-specific controls; set defaultPolicy=deny for fail-closed routing");
   add("mcp-configuration", config.mcp?.enabled ? "pass" : "warn",
-    config.mcp?.enabled ? "HTTP MCP lifecycle handling is enabled" : "MCP lifecycle handling is disabled");
+    config.mcp?.enabled ? "HTTP MCP lifecycle handling is enabled; JSON-RPC batch arrays are rejected" : "MCP lifecycle handling is disabled");
   add("enforcement-boundary", "warn",
     "Doctor cannot detect every direct-network, shell, filesystem, browser, database, or non-HTTP MCP bypass. Enforce OS/container and network egress controls.");
 
@@ -230,7 +232,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "version" || flags.version === "true") {
-    console.log("agentguard 1.0.0-rc.1");
+    console.log("agentguard 1.0.0-rc.2");
     return;
   }
 

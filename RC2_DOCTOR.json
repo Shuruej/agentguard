@@ -1,0 +1,55 @@
+{
+  "ok": true,
+  "summary": {
+    "passed": 7,
+    "failed": 0,
+    "warnings": 2
+  },
+  "checks": [
+    {
+      "name": "node-version",
+      "status": "pass",
+      "detail": "Node.js 24.15.0; requires >=22.5"
+    },
+    {
+      "name": "configuration",
+      "status": "pass",
+      "detail": "Valid config: D:\\agentguard-v1.0\\agentguard\\agentguard.config.example.json"
+    },
+    {
+      "name": "database-path",
+      "status": "pass",
+      "detail": "Database location is writable: D:\\agentguard-v1.0\\agentguard\\agentguard.db"
+    },
+    {
+      "name": "sqlite-engine",
+      "status": "pass",
+      "detail": "Temporary database created, schema initialized, write/read succeeded"
+    },
+    {
+      "name": "upstream-connectivity",
+      "status": "pass",
+      "detail": "TCP/TLS connection succeeded: http://127.0.0.1:3000"
+    },
+    {
+      "name": "webhook-connectivity:127.0.0.1:4000",
+      "status": "pass",
+      "detail": "TCP/TLS connection succeeded"
+    },
+    {
+      "name": "default-policy",
+      "status": "warn",
+      "detail": "defaultPolicy=allow: unmatched routes pass without route-specific controls; set defaultPolicy=deny for fail-closed routing"
+    },
+    {
+      "name": "mcp-configuration",
+      "status": "pass",
+      "detail": "HTTP MCP lifecycle handling is enabled; JSON-RPC batch arrays are rejected"
+    },
+    {
+      "name": "enforcement-boundary",
+      "status": "warn",
+      "detail": "Doctor cannot detect every direct-network, shell, filesystem, browser, database, or non-HTTP MCP bypass. Enforce OS/container and network egress controls."
+    }
+  ]
+}

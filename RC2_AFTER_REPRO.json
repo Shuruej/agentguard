@@ -1,0 +1,38 @@
+{
+  "release": "v1.0.0-rc.2",
+  "mcp_batch": {"status": 400, "error": "mcp_batch_not_supported", "upstream_executions": 0, "webhook_calls": 0},
+  "path_policy_variants": {
+    "/api/danger": 403,
+    "/api/danger/": 403,
+    "/api//danger": 403,
+    "/api/./danger": 403,
+    "/API/danger": 403,
+    "/api%2fdanger": 400,
+    "/api%5cdanger": 400,
+    "/api%00danger": 400
+  },
+  "upstream_outcomes": {
+    "http_400_first": 400,
+    "http_400_identical_retry": 400,
+    "http_500_first": 500,
+    "http_500_retry": 409,
+    "http_500_retry_state": "uncertain",
+    "timeout_first": 502,
+    "timeout_retry": 409,
+    "timeout_retry_state": "uncertain"
+  },
+  "idempotency": {
+    "same_payload_random_key_first": 200,
+    "same_payload_random_key_second": 409,
+    "same_key_different_payload": 422,
+    "conflict_error": "idempotency_key_conflict"
+  },
+  "canonical_forwarding": {
+    "input": "/API//SAFE/./ITEM/",
+    "upstream_path": "/api/safe/item"
+  },
+  "notes": [
+    "Before-fix exact observations are recorded in RC2_VERIFICATION_REPORT_2026-12-25.md.",
+    "The dot-segment path did not bypass in the before-fix harness because URL parsing normalized it."
+  ]
+}

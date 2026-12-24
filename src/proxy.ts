@@ -4,10 +4,12 @@ import { URL } from "node:url";
 import type { AgentGuardConfig } from "./config.js";
 import type { Store } from "./store.js";
 import { evaluateRequest, handleInspectionRequest, writeDecision, PayloadTooLargeError } from "./guard.js";
+import { canonicalizePath, InvalidPathError } from "./detectors.js";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const PRUNE_INTERVAL_MS = 60_000;
 const PRUNE_AGE_MS = 24 * 60 * 60 * 1000;
+type WriteOutcome = "committed" | "released" | "uncertain";
 
 const HOP_BY_HOP = new Set([
   "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -27,7 +29,9 @@ function joinPaths(a: string, b: string): string {
   return joined.length === 0 ? "/" : joined;
 }
 
-function connectionTokens(headers: http.IncomingHttpHeaders): Set<string> { return new Set((headers.connection ?? "").split(",").map(v => v.trim().toLowerCase()).filter(Boolean)); }
+function connectionTokens(headers: http.IncomingHttpHeaders): Set<string> {
+  return new Set((headers.connection ?? "").split(",").map(v => v.trim().toLowerCase()).filter(Boolean));
+}
 
 function filterRequestHeaders(headers: http.IncomingHttpHeaders): Record<string, string | string[]> {
   const nominated = connectionTokens(headers);
@@ -76,13 +80,19 @@ function forward(
   target: URL,
   body: Buffer,
   config: AgentGuardConfig,
-  incoming: URL
-): Promise<void> {
+  canonicalPath: string,
+  query: string
+): Promise<WriteOutcome> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (outcome: WriteOutcome): void => {
+      if (settled) return;
+      settled = true;
+      resolve(outcome);
+    };
     const isHttps = target.protocol === "https:";
     const mod = isHttps ? https : http;
-    const path = joinPaths(target.pathname, incoming.pathname) + incoming.search;
-
+    const path = joinPaths(target.pathname, canonicalPath) + query;
     const headers = filterRequestHeaders(req.headers);
     headers["host"] = target.host;
     if (body && body.length > 0) headers["content-length"] = String(body.length);
@@ -98,28 +108,32 @@ function forward(
     };
 
     const upstream = mod.request(options, (upRes) => {
+      const status = upRes.statusCode ?? 502;
+      const outcome: WriteOutcome = status >= 200 && status < 300
+        ? "committed"
+        : status >= 400 && status < 500 ? "released" : "uncertain";
       try {
-        res.writeHead(upRes.statusCode ?? 502, filterResponseHeaders(upRes.headers));
+        res.writeHead(status, filterResponseHeaders(upRes.headers));
       } catch {
         upRes.resume();
-        resolve();
+        finish(outcome);
         return;
       }
-      upRes.on("error", () => { res.end(); resolve(); });
-      upRes.on("end", () => resolve());
+      upRes.on("error", () => { res.end(); finish(outcome); });
+      upRes.on("end", () => finish(outcome));
       upRes.pipe(res);
     });
 
     upstream.on("timeout", () => upstream.destroy(new Error("upstream timeout")));
     upstream.on("error", (err) => {
-      if (!res.headersSent) {
+      if (!res.headersSent && !res.destroyed) {
         res.statusCode = 502;
         res.setHeader("content-type", "application/json; charset=utf-8");
         res.end(JSON.stringify({ error: "upstream_error", message: err.message }));
-      } else {
+      } else if (!res.destroyed) {
         res.end();
       }
-      resolve();
+      finish("uncertain");
     });
 
     if (body && body.length > 0) upstream.write(body);
@@ -132,26 +146,40 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
   const server = http.createServer((req, res) => {
     void handleRequest(req, res).catch((err: unknown) => {
       if (!res.headersSent) {
-        if (err instanceof PayloadTooLargeError) { res.statusCode = 413; res.setHeader("content-type", "application/json; charset=utf-8"); res.end(JSON.stringify({ error: "payload_too_large", message: "Request body exceeds 10 MB limit." })); return; }
+        if (err instanceof PayloadTooLargeError) {
+          res.statusCode = 413;
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: "payload_too_large", message: "Request body exceeds 10 MB limit." }));
+          return;
+        }
+        if (err instanceof InvalidPathError) {
+          res.statusCode = 400;
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: "invalid_path", message: err.message }));
+          return;
+        }
         res.statusCode = 502;
         res.setHeader("content-type", "application/json; charset=utf-8");
         res.end(JSON.stringify({ error: "agentguard_proxy_error", message: (err as Error).message }));
-      } else {
+      } else if (!res.destroyed) {
         res.end();
       }
     });
   });
 
   async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", "http://localhost");
     if (await handleInspectionRequest(req, res, config, store)) return;
-
+    const rawTarget = String(req.url ?? "/");
+    const queryIndex = rawTarget.indexOf("?");
+    const rawPath = queryIndex >= 0 ? rawTarget.slice(0, queryIndex) : rawTarget;
+    const query = queryIndex >= 0 ? rawTarget.slice(queryIndex) : "";
+    const canonicalPath = canonicalizePath(rawPath);
     const body = await readBody(req);
     const decision = await evaluateRequest(
       {
         method: req.method ?? "GET",
-        path: url.pathname,
-        query: url.search,
+        path: canonicalPath,
+        query,
         headers: req.headers,
         body,
         remoteAddress: req.socket.remoteAddress
@@ -167,7 +195,8 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
 
     res.setHeader("x-agentguard-verdict", decision.verdict);
     res.setHeader("x-agentguard-reason", decision.reason);
-    await forward(req, res, target, body, config, url);
+    const outcome = await forward(req, res, target, body, config, canonicalPath, query);
+    if (decision.writeReservationId !== undefined) store.completeWrite(decision.writeReservationId, outcome);
   }
 
   const pruneTimer = setInterval(() => {

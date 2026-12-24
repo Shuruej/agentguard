@@ -3,7 +3,9 @@
   "targetUrl": "http://127.0.0.1:3000",
   "listenPort": 8080,
   "listenHost": "127.0.0.1",
-  "verifiedKeys": ["ag_verified_key_change_me"],
+  "verifiedKeys": [
+    "ag_verified_key_change_me"
+  ],
   "agentIdHeader": "x-agent-id",
   "dailyBudgetUsd": 5,
   "windowSec": 60,
@@ -54,8 +56,11 @@
       "costPerCallUsd": 0.001
     }
   ],
-  "mcp": { "enabled": true },
+  "mcp": {
+    "enabled": true
+  },
   "inspectionToken": "",
   "dbPath": "./agentguard.db",
-  "upstreamTimeoutMs": 30000
+  "upstreamTimeoutMs": 30000,
+  "defaultPolicy": "allow"
 }

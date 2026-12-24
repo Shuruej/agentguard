@@ -9,7 +9,8 @@ import {
   isMcpToolsCall,
   tokenizePayload,
   jaccard,
-  hashPayload,
+  hashWriteRequest,
+  canonicalizePath,
   matchRoute,
   headerValue
 } from "./detectors.js";
@@ -35,6 +36,7 @@ export interface GuardDecision {
   spendUsd: number;
   routeKey: string;
   detail?: string;
+  writeReservationId?: number;
 }
 
 export interface AgentGuard {
@@ -57,7 +59,9 @@ const INSTRUCTIONS: Record<string, string> = {
   semantic_loop_detected:
     "You appear to be repeating the same request with a very similar payload. Stop retrying. Use the results you already retrieved and choose a different action or a meaningfully different payload.",
   duplicate_write_blocked:
-    "This identical write request was already accepted. Do not repeat it. Reuse the previous result, or include an Idempotency-Key header if a genuine retry is required.",
+    "This write is pending, committed, or uncertain. Do not retry automatically. Reconcile the upstream outcome first; an Idempotency-Key does not bypass duplicate protection.",
+  idempotency_key_conflict:
+    "This Idempotency-Key was already used with a different payload. Use a new key for a genuinely different operation.",
   validation_rejected:
     "This action requires explicit validation and was rejected. Do not retry automatically; adjust the request or ask a human to approve it."
 };
@@ -66,7 +70,9 @@ const MESSAGES: Record<string, string> = {
   budget_exceeded: "Agent daily budget exceeded.",
   rate_limit_exceeded: "Per-route rate limit exceeded.",
   semantic_loop_detected: "Semantic loop detected: too many similar calls in the sliding window.",
-  duplicate_write_blocked: "Duplicate write blocked: an identical payload was already accepted in the dedup window.",
+  duplicate_write_blocked: "Duplicate write blocked: an identical payload is pending, committed, or uncertain in the dedup window.",
+  idempotency_key_conflict: "Idempotency-Key conflict: this key was already used with a different payload.",
+  default_policy_denied: "No route policy matched and defaultPolicy is deny.",
   validation_rejected: "Request rejected by validation hook."
 };
 
@@ -75,6 +81,7 @@ interface Violation {
   status: number;
   retryAfterSec?: number;
   detail?: string;
+  state?: string;
 }
 
 function utcDay(now: number): string {
@@ -90,13 +97,16 @@ function violationToDecision(
 ): GuardDecision {
   const headers: Record<string, string> = {};
   if (violation.retryAfterSec !== undefined) headers["Retry-After"] = String(violation.retryAfterSec);
-  const responseBody: Record<string, unknown> = {
-    error: violation.reason,
-    message: MESSAGES[violation.reason] ?? violation.reason,
-    instruction_for_agent: INSTRUCTIONS[violation.reason] ?? "Request blocked by AgentGuard."
-  };
+  const responseBody: Record<string, unknown> = violation.reason === "mcp_batch_not_supported"
+    ? { error: "mcp_batch_not_supported", instruction_for_agent: "Send one JSON-RPC request at a time; batch arrays are disabled." }
+    : {
+        error: violation.reason,
+        message: MESSAGES[violation.reason] ?? violation.reason,
+        instruction_for_agent: INSTRUCTIONS[violation.reason] ?? "Request blocked by AgentGuard."
+      };
   if (violation.retryAfterSec !== undefined) responseBody.retry_after_sec = violation.retryAfterSec;
   if (violation.detail) responseBody.detail = violation.detail;
+  if (violation.state) responseBody.state = violation.state;
   return {
     verdict,
     identity,
@@ -122,27 +132,34 @@ export async function evaluateRequest(
   const principalId = computePrincipalId(req.headers, identity, req.remoteAddress);
   const contentType = headerValue(req.headers, "content-type");
   const body = parseBody(req.body, contentType);
-  const route = matchRoute(req.method, req.path, config.routes ?? []);
+  const canonicalPath = canonicalizePath(req.path);
+  const route = matchRoute(req.method, canonicalPath, config.routes ?? []);
   const routeKey = route
     ? `${(route.method ?? "*").toUpperCase()}:${route.path}`
-    : `${req.method.toUpperCase()}:${req.path}`;
+    : `${req.method.toUpperCase()}:${canonicalPath}`;
 
   const mcpEnabled = config.mcp?.enabled !== false;
+  const mcpRoute = canonicalPath === "/mcp" || canonicalPath.startsWith("/mcp/");
   const mcpLifecycle = mcpEnabled && isMcpLifecycle(body);
   const toolsCall = mcpEnabled && isMcpToolsCall(body);
 
   const isMutating = MUTATING_METHODS.has(req.method.toUpperCase()) || toolsCall;
   const tokens = tokenizePayload(body, req.query);
-  const idemKey = headerValue(req.headers, "idempotency-key");
-  const payloadHash = isMutating ? hashPayload(body) : "";
+  const idemKey = headerValue(req.headers, "idempotency-key")?.trim() || undefined;
+  const payloadHash = isMutating ? hashWriteRequest(body, req.method, canonicalPath, req.query) : "";
   const cost = route?.costPerCallUsd ?? 0;
   const day = utcDay(now);
 
   let violation: Violation | null = null;
+  if (mcpEnabled && mcpRoute && Array.isArray(body.json)) {
+    violation = { reason: "mcp_batch_not_supported", status: 400 };
+  } else if (!route && config.defaultPolicy === "deny") {
+    violation = { reason: "default_policy_denied", status: 403, detail: `No route policy matched ${canonicalPath}` };
+  }
 
   let reservation: ReturnType<Store["reserveRequest"]> | null = null;
   let reservedSpend = false;
-  if (config.mode !== "enforce" && typeof config.dailyBudgetUsd === "number") {
+  if (config.mode !== "enforce" && !violation && typeof config.dailyBudgetUsd === "number") {
     const spentToday = store.getSpend(principalId, day);
     const spentMicro = Math.round(spentToday * 1_000_000);
     const costMicro = Math.round(cost * 1_000_000);
@@ -183,14 +200,16 @@ export async function evaluateRequest(
     }
   }
 
-  if (config.mode !== "enforce" && !violation && isMutating && !mcpLifecycle && !idemKey) {
+  if (config.mode !== "enforce" && !violation && isMutating && !mcpLifecycle) {
     const windowSec = config.writeDedupWindowSec ?? 60;
     const since = now - windowSec * 1000;
-    if (store.hasWrite(principalId, routeKey, payloadHash, since)) {
+    const existing = store.checkWrite(principalId, routeKey, payloadHash, since, idemKey);
+    if (existing.reason) {
       violation = {
-        reason: "duplicate_write_blocked",
-        status: 409,
-        detail: `routeKey=${routeKey}`
+        reason: existing.reason,
+        status: existing.reason === "idempotency_key_conflict" ? 422 : 409,
+        detail: existing.reason === "idempotency_key_conflict" ? "The Idempotency-Key was already used with a different payload." : `routeKey=${routeKey} state=${existing.state ?? "committed"}`,
+        state: existing.state
       };
     }
   }
@@ -202,19 +221,23 @@ export async function evaluateRequest(
       routeKey: !mcpLifecycle ? routeKey : undefined,
       rateLimit: (!mcpLifecycle && route && typeof route.maxPerWindow === "number") ? route.maxPerWindow : undefined,
       rateSinceTs: now - windowSec * 1000, ts: now,
-      payloadHash: (isMutating && !mcpLifecycle && !idemKey) ? payloadHash : undefined,
-      writeSinceTs: now - (config.writeDedupWindowSec ?? 60) * 1000
+      payloadHash: (isMutating && !mcpLifecycle) ? payloadHash : undefined,
+      writeSinceTs: now - (config.writeDedupWindowSec ?? 60) * 1000,
+      idempotencyKey: idemKey
     });
     reservedSpend = reservation.spendReserved;
     if (!reservation.ok) {
       const reason = reservation.reason ?? "budget_exceeded";
       violation = {
-        reason, status: reason === "duplicate_write_blocked" ? 409 : 429,
-        retryAfterSec: reason === "duplicate_write_blocked" ? undefined :
+        reason, status: reason === "duplicate_write_blocked" ? 409 : reason === "idempotency_key_conflict" ? 422 : 429,
+        retryAfterSec: reason === "duplicate_write_blocked" || reason === "idempotency_key_conflict" ? undefined :
           reason === "rate_limit_exceeded" ? Math.max(1, Math.ceil(windowSec)) : 3600,
         detail: reason === "rate_limit_exceeded"
           ? `count=${reservation.count ?? 0} max=${route?.maxPerWindow ?? 0} windowSec=${windowSec}`
-          : reason === "duplicate_write_blocked" ? `routeKey=${routeKey}` : `budget reservation rejected cost=${cost}`
+          : reason === "duplicate_write_blocked" ? `routeKey=${routeKey} state=${reservation.writeState ?? "committed"}`
+          : reason === "idempotency_key_conflict" ? "Idempotency-Key was reused with a different payload."
+          : `budget reservation rejected cost=${cost}`,
+        state: reservation.writeState
       };
       reservation = null;
     }
@@ -224,7 +247,7 @@ export async function evaluateRequest(
     const result = await runValidation(route.validation, {
       routePath: route.path,
       method: req.method,
-      path: req.path,
+      path: canonicalPath,
       agentId,
       identity,
       headers: req.headers,
@@ -246,23 +269,23 @@ export async function evaluateRequest(
       if (config.mode !== "enforce") store.addRateHit(principalId, routeKey, now);
       if (tokens.length > 0) store.addLoopEvent(principalId, routeKey, tokens, now);
     }
-    if (config.mode !== "enforce" && isMutating && !mcpLifecycle && !idemKey) store.addWrite(principalId, routeKey, payloadHash, now);
+    if (config.mode !== "enforce" && isMutating && !mcpLifecycle) store.addWrite(principalId, routeKey, payloadHash, now, idemKey);
     if (cost > 0 && config.mode !== "enforce") store.addSpend(principalId, day, cost);
   };
 
   if (violation) {
-    if (config.mode === "enforce") {
+    if (config.mode === "enforce" || violation.reason === "mcp_batch_not_supported") {
       if (reservation) store.rollbackRequest(reservation, principalId, day, cost);
       else if (reservedSpend) store.refundSpend(principalId, day, cost);
       store.recordEvent({
-        ts: now, agentId, identity, method: req.method, path: req.path, routeKey,
+        ts: now, agentId, identity, method: req.method, path: canonicalPath, routeKey,
         verdict: "blocked", reason: violation.reason, spendUsd: 0, detail: violation.detail
       });
       return violationToDecision(violation, identity, agentId, routeKey, "blocked");
     }
 
     store.recordEvent({
-      ts: now, agentId, identity, method: req.method, path: req.path, routeKey,
+      ts: now, agentId, identity, method: req.method, path: canonicalPath, routeKey,
       verdict: "would_block", reason: violation.reason, spendUsd: cost, detail: violation.detail
     });
     applyState();
@@ -273,12 +296,12 @@ export async function evaluateRequest(
   }
 
   store.recordEvent({
-    ts: now, agentId, identity, method: req.method, path: req.path, routeKey,
+    ts: now, agentId, identity, method: req.method, path: canonicalPath, routeKey,
     verdict: "allowed", reason: "allowed", spendUsd: cost
   });
   applyState();
 
-  return { verdict: "allowed", identity, agentId, reason: "allowed", spendUsd: cost, routeKey };
+  return { verdict: "allowed", identity, agentId, reason: "allowed", spendUsd: cost, routeKey, writeReservationId: reservation?.writeId };
 }
 
 export function writeDecision(res: any, decision: GuardDecision): void {
@@ -323,7 +346,7 @@ export async function handleInspectionRequest(
   }
 
   if (pathname === "/__agentguard/health") {
-    json(200, { ok: true, name: "agentguard", version: "1.0.0", mode: config.mode, uptimeSec: Math.round(process.uptime()) });
+    json(200, { ok: true, name: "agentguard", version: "1.0.0-rc.2", mode: config.mode, uptimeSec: Math.round(process.uptime()) });
     return true;
   }
   if (pathname === "/__agentguard/stats") {
@@ -385,6 +408,11 @@ export function createAgentGuard(config: AgentGuardConfig, store: Store): AgentG
     handleInspectionRequest(req, res, config, store);
 
   const middleware = async (req: any, res: any, next: () => void): Promise<void> => {
+    const rawTarget = String(req.url ?? "/");
+    const rawPath = rawTarget.split("?", 1)[0];
+    let canonicalPath: string;
+    try { canonicalPath = canonicalizePath(rawPath); }
+    catch (error) { res.statusCode = 400; res.setHeader("content-type", "application/json; charset=utf-8"); res.end(JSON.stringify({ error: "invalid_path", message: (error as Error).message })); return; }
     const url = new URL(req.url ?? "/", "http://localhost");
     if (await handleInspection(req, res)) return;
 
@@ -399,7 +427,7 @@ export function createAgentGuard(config: AgentGuardConfig, store: Store): AgentG
 
     const decision = await evaluate({
       method: req.method ?? "GET",
-      path: url.pathname,
+      path: canonicalPath,
       query: url.search,
       headers: req.headers ?? {},
       body,
@@ -415,6 +443,21 @@ export function createAgentGuard(config: AgentGuardConfig, store: Store): AgentG
       res.setHeader("x-agentguard-reason", decision.reason);
     } catch {
       // headers already sent
+    }
+    if (decision.writeReservationId !== undefined) {
+      let settled = false;
+      const settle = (state: "committed" | "uncertain"): void => {
+        if (settled) return;
+        settled = true;
+        store.completeWrite(decision.writeReservationId!, state);
+      };
+      res.once("finish", () => {
+        const status = Number(res.statusCode ?? 0);
+        if (status >= 200 && status < 300) settle("committed");
+        else if (status >= 400 && status < 500) store.completeWrite(decision.writeReservationId!, "released");
+        else settle("uncertain");
+      });
+      res.once("close", () => { if (!res.writableFinished) settle("uncertain"); });
     }
     next();
   };

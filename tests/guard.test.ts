@@ -197,14 +197,18 @@ describe("duplicate write & MCP handling", () => {
     expect(hashPayload(first)).not.toBe(hashPayload(different));
   });
 
-  it("blocks identical repeat writes unless Idempotency-Key is provided", async () => {
+  it("keeps duplicate protection when Idempotency-Key is present and rejects key conflicts", async () => {
     const store = newStore();
     const cfg = baseConfig({ routes: [{ path: "/api/write", method: "POST", maxPerWindow: 1000 }] });
-    const headers = { "x-api-key": VERIFIED_KEY };
+    const headers = { "x-api-key": VERIFIED_KEY, "idempotency-key": "abc-123" };
     const body = { item: "widget", qty: 1 };
     expect((await evaluateRequest(makeReq("POST", "/api/write", { headers, body }), cfg, store)).verdict).toBe("allowed");
     expect((await evaluateRequest(makeReq("POST", "/api/write", { headers, body }), cfg, store)).status).toBe(409);
-    expect((await evaluateRequest(makeReq("POST", "/api/write", { headers: { ...headers, "idempotency-key": "abc-123" }, body }), cfg, store)).verdict).toBe("allowed");
+    const conflict = await evaluateRequest(makeReq("POST", "/api/write", { headers, body: { item: "widget", qty: 2 } }), cfg, store);
+    expect(conflict.status).toBe(422);
+    expect(conflict.reason).toBe("idempotency_key_conflict");
+    const randomKey = await evaluateRequest(makeReq("POST", "/api/write", { headers: { "x-api-key": VERIFIED_KEY, "idempotency-key": "random-new-key" }, body }), cfg, store);
+    expect(randomKey.status).toBe(409);
   });
 
   it("honors mcp.enabled toggle", async () => {

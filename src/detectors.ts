@@ -22,6 +22,31 @@ const BOT_UA_RE =
 
 const TOKEN_RE = /[a-z0-9]+/gi;
 
+export class InvalidPathError extends Error {
+  constructor(message: string) { super(message); this.name = "InvalidPathError"; }
+}
+
+/** Canonical path used identically for policy evaluation and upstream forwarding. */
+export function canonicalizePath(rawPath: string): string {
+  if (typeof rawPath !== "string" || !rawPath.startsWith("/")) throw new InvalidPathError("Path must be an absolute URL path.");
+  if (rawPath.includes("\\") || /%(?:2f|5c|00|3f|23)/i.test(rawPath)) throw new InvalidPathError("Encoded path separators, null bytes, and encoded query/fragment delimiters are not allowed.");
+  let decoded: string;
+  try { decoded = decodeURIComponent(rawPath); }
+  catch { throw new InvalidPathError("Path contains invalid percent encoding."); }
+  if (decoded.includes("\\") || decoded.includes("\0") || decoded.includes("?") || decoded.includes("#") || /%(?:2f|5c|00)/i.test(decoded)) {
+    throw new InvalidPathError("Path contains an ambiguous separator or control character.");
+  }
+  const segments: string[] = [];
+  for (const segment of decoded.split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") { segments.pop(); continue; }
+    segments.push(segment);
+  }
+  const normalized = ("/" + segments.join("/")).toLowerCase();
+  try { return encodeURI(normalized.replace(/%/g, "%25")); }
+  catch { throw new InvalidPathError("Path cannot be safely encoded for upstream forwarding."); }
+}
+
 export function headerValue(
   headers: Record<string, string | string[] | undefined>,
   name: string
@@ -112,8 +137,8 @@ export function computeAgentId(
 export function parseBody(buf: Buffer | null, contentType?: string): ParsedBody {
   if (!buf || buf.length === 0) return { raw: null, json: null, isJson: false };
   const ct = (contentType ?? "").toLowerCase();
-  const firstByte = buf[0];
-  const looksJson = ct.includes("json") || firstByte === 0x7b || firstByte === 0x5b;
+  const firstNonWhitespace = buf.find(byte => byte !== 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d);
+  const looksJson = ct.includes("json") || firstNonWhitespace === 0x7b || firstNonWhitespace === 0x5b;
   if (looksJson) {
     try {
       const json = JSON.parse(buf.toString("utf8"));
@@ -205,6 +230,10 @@ export function hashPayload(body: ParsedBody): string {
   return h.digest("hex");
 }
 
+export function hashWriteRequest(body: ParsedBody, method: string, path: string, query: string): string {
+  return sha256hex([method.toUpperCase(), path, query, hashPayload(body)].join("\n"));
+}
+
 export function pathMatches(pattern: string, path: string): boolean {
   if (pattern === path) return true;
   if (pattern.endsWith("*")) return path.startsWith(pattern.slice(0, -1));
@@ -214,10 +243,11 @@ export function pathMatches(pattern: string, path: string): boolean {
 
 export function matchRoute(method: string, path: string, routes: RouteConfig[]): RouteConfig | null {
   const m = method.toUpperCase();
+  const canonicalPath = canonicalizePath(path);
   for (const route of routes) {
     const rm = (route.method ?? "*").toUpperCase();
     if (rm !== "*" && rm !== m) continue;
-    if (pathMatches(route.path, path)) return route;
+    if (pathMatches(canonicalizePath(route.path), canonicalPath)) return route;
   }
   return null;
 }
