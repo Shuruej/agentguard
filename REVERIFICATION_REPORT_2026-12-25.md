@@ -1,0 +1,94 @@
+# AgentGuard V1.0 Re-verification Report
+
+Date: 2026-12-25
+Environment: Windows / PowerShell
+Project: D:\\agentguard-v1.0\\agentguard
+Node.js: v24.15.0
+npm: 11.19.0
+
+## Summary
+
+The existing TypeScript V1 build passed a fresh dependency install, dependency audits, TypeScript build, all 31 automated tests, a reproduced 8-process SQLite budget stress test, and an HTTP JSON-RPC MCP proxy integration test.
+
+This is a local re-verification of the listed scenarios. It is not a third-party penetration test, formal security certification, or production-scale test.
+
+## Fresh build and package checks
+
+| Check | Result |
+| --- | --- |
+| `npm ci --no-audit --no-fund` | PASS; 39 packages installed |
+| `npm audit` | PASS; 0 vulnerabilities |
+| `npm audit --omit=dev` | PASS; 0 vulnerabilities |
+| `npm run build` | PASS; TypeScript compilation |
+| `npm test` | PASS; 31/31 tests |
+| `npm pack --dry-run` | PASS; 18 files, 18.9 kB package |
+| CLI `version` | PASS; reports agentguard 1.0.0 |
+| CLI `init` | PASS; generated valid default enforce-mode JSON config |
+
+Targeted regression run:
+- Webhook redirect rejection: PASS.
+- Integer microdollar $0.30 budget boundary: PASS.
+- Upstream Connection-nominated response header stripping: PASS.
+- Result: 3 passed, 28 skipped by test-name filter.
+
+## Multi-process SQLite stress
+
+Used a new temporary SQLite database, not the retained QA database.
+
+- 8 independent Node.js processes.
+- 40 reservations per process; 320 total attempts.
+- Budget cap: $0.05.
+- Reservation cost: $0.01.
+
+Observed:
+- Accepted: 5.
+- Rejected: 315.
+- SQLite errors: 0.
+- Stored spend: $0.05.
+
+Result: PASS. Temporary database and test script were cleaned up.
+
+## MCP HTTP JSON-RPC integration
+
+Ran a live local HTTP proxy, mock MCP-compatible JSON-RPC backend, and validation webhook. All requests passed through the built AgentGuard proxy.
+
+Observed:
+- `initialize`: HTTP 200.
+- `notifications/initialized`: HTTP 200.
+- `tools/list`: HTTP 200.
+- First `tools/call`: HTTP 200.
+- Identical repeated `tools/call`: HTTP 409, `duplicate_write_blocked`.
+- Disallowed tool name evaluated by the configured validation webhook: HTTP 403, `validation_rejected`.
+- Backend received 4 requests; duplicate and denied tool calls did not reach it.
+
+Result: PASS for the tested HTTP JSON-RPC flow.
+
+Scope qualification: this used a mock MCP-compatible backend, not a third-party MCP SDK/server implementation. Tool-specific permission logic was performed by the configured validation webhook. AgentGuard V1 does not currently ship a native per-tool permission policy engine.
+
+## Documentation update
+
+README now explains:
+- Protection applies only to requests routed through the reverse proxy or installed middleware.
+- Direct shell, process, filesystem, browser, database, cloud and non-HTTP MCP operations are outside V1 interception unless separately constrained.
+- Direct network bypass must be prevented with network egress controls and backend authorization.
+- Validation hooks are route-level; custom webhook logic can inspect MCP tool calls.
+- Redirect rejection alone is not complete SSRF/egress protection.
+- AgentGuard V1 is not yet a global identity, reputation or settlement network.
+
+The README's unsupported "production-ready" claim was removed.
+
+## Remaining release gaps
+
+1. The project directory has no `.git` metadata. A clean working tree, commit identity and reproducible source diff could not be verified.
+2. There is no dedicated `self-test`, `doctor` or `verify` command in the current CLI/package scripts. The `init` command was smoke-tested, but this is not an automated environment self-test.
+3. MCP integration was tested against a mock JSON-RPC backend, not a real external MCP server/SDK.
+4. No built-in per-tool permission engine exists; fine-grained decisions currently require a custom validation webhook.
+5. Webhook destinations still require operator-managed trust and outbound network restrictions. Redirect blocking does not by itself prevent requests to private, loopback or link-local destinations.
+6. Direct shell/filesystem/browser/database actions and network paths that bypass AgentGuard remain outside its enforcement boundary.
+7. No independent third-party penetration test or production-scale soak test has been performed.
+
+## Verdict
+
+**Technical re-verification: PASS for the scenarios listed above.**
+
+**Release candidate status: CONDITIONAL.** The build, automated suite, package dry-run, SQLite stress reproduction and tested MCP HTTP flow passed. Before calling this a public release candidate, restore/establish Git source control, add a proper self-test/doctor workflow, test against a real MCP server, and decide whether the current webhook-based permission model is sufficient for V1.

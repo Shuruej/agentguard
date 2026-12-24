@@ -1,0 +1,210 @@
+import { createHash } from "node:crypto";
+import type { RouteConfig } from "./config.js";
+import type { Identity } from "./store.js";
+
+export const MCP_LIFECYCLE_METHODS = new Set<string>([
+  "initialize",
+  "notifications/initialized",
+  "tools/list",
+  "resources/list",
+  "prompts/list",
+  "ping"
+]);
+
+export interface ParsedBody {
+  raw: Buffer | null;
+  json: unknown | null;
+  isJson: boolean;
+}
+
+const BOT_UA_RE =
+  /(bot|crawler|spider|agent|script|curl|wget|python|node-fetch|node|axios|undici|go-http|java\/|okhttp|libwww|httpclient|postman|insomnia|powershell|scrapy)/i;
+
+const TOKEN_RE = /[a-z0-9]+/gi;
+
+export function headerValue(
+  headers: Record<string, string | string[] | undefined>,
+  name: string
+): string | undefined {
+  const lower = name.toLowerCase();
+  let v = headers[lower];
+  if (v === undefined) {
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === lower) {
+        v = headers[key];
+        break;
+      }
+    }
+  }
+  if (Array.isArray(v)) return v[0];
+  return v;
+}
+
+export function sha256hex(input: string): string {
+  return createHash("sha256").update(input).digest("hex");
+}
+
+function sanitizeId(value: string): string {
+  return value.trim().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 128);
+}
+
+export function extractApiKey(headers: Record<string, string | string[] | undefined>): string | null {
+  const xApiKey = headerValue(headers, "x-api-key");
+  if (xApiKey && xApiKey.trim().length > 0) return xApiKey.trim();
+
+  const authorization = headerValue(headers, "authorization");
+  if (authorization) {
+    const bearer = /^Bearer\s+(.+)$/i.exec(authorization);
+    if (bearer && bearer[1].trim().length > 0) return bearer[1].trim();
+    const apiKeyScheme = /^ApiKey\s+(.+)$/i.exec(authorization);
+    if (apiKeyScheme && apiKeyScheme[1].trim().length > 0) return apiKeyScheme[1].trim();
+  }
+  return null;
+}
+
+export function classifyIdentity(
+  headers: Record<string, string | string[] | undefined>,
+  config: { verifiedKeys?: string[] }
+): Identity {
+  const key = extractApiKey(headers);
+  if (key) {
+    if (config.verifiedKeys && config.verifiedKeys.includes(key)) return "verified_agent";
+    return "unverified_agent";
+  }
+  const ua = headerValue(headers, "user-agent") ?? "";
+  if (BOT_UA_RE.test(ua)) return "unverified_bot";
+  return "human";
+}
+
+export function computePrincipalId(headers: Record<string, string | string[] | undefined>, identity: Identity, remoteAddress: string | undefined): string {
+  const key = extractApiKey(headers);
+  if ((identity === "verified_agent" || identity === "unverified_agent") && key) return identity + ":" + sha256hex(key).slice(0, 16);
+  const ua = headerValue(headers, "user-agent") ?? "";
+  return identity + ":" + sha256hex((remoteAddress ?? "") + "|" + ua).slice(0, 16);
+}
+
+export function computeAgentId(
+  headers: Record<string, string | string[] | undefined>,
+  identity: Identity,
+  remoteAddress: string | undefined,
+  config: { agentIdHeader?: string }
+): string {
+  const headerName = config.agentIdHeader ?? "x-agent-id";
+  const explicit = headerValue(headers, headerName);
+  const key = extractApiKey(headers);
+
+  if (identity === "verified_agent" && key) {
+    const keyHash = sha256hex(key).slice(0, 16);
+    if (explicit && explicit.trim().length > 0) {
+      return `verified_agent:${keyHash}:${sanitizeId(explicit)}`;
+    }
+    return `verified_agent:${keyHash}`;
+  }
+
+  if (identity === "unverified_agent" && key) {
+    return `unverified_agent:${sha256hex(key).slice(0, 16)}`;
+  }
+
+  const ua = headerValue(headers, "user-agent") ?? "";
+  return `${identity}:${sha256hex(`${remoteAddress ?? ""}|${ua}`).slice(0, 16)}`;
+}
+
+export function parseBody(buf: Buffer | null, contentType?: string): ParsedBody {
+  if (!buf || buf.length === 0) return { raw: null, json: null, isJson: false };
+  const ct = (contentType ?? "").toLowerCase();
+  const firstByte = buf[0];
+  const looksJson = ct.includes("json") || firstByte === 0x7b || firstByte === 0x5b;
+  if (looksJson) {
+    try {
+      const json = JSON.parse(buf.toString("utf8"));
+      return { raw: buf, json, isJson: true };
+    } catch {
+      return { raw: buf, json: null, isJson: false };
+    }
+  }
+  return { raw: buf, json: null, isJson: false };
+}
+
+export function isMcpLifecycle(body: ParsedBody): boolean {
+  const j = body.json;
+  if (!body.isJson || !j || typeof j !== "object" || Array.isArray(j)) return false;
+  const o = j as Record<string, unknown>;
+  if (o.jsonrpc !== "2.0") return false;
+  return typeof o.method === "string" && MCP_LIFECYCLE_METHODS.has(o.method);
+}
+
+export function isMcpToolsCall(body: ParsedBody): boolean {
+  const j = body.json;
+  if (!body.isJson || !j || typeof j !== "object" || Array.isArray(j)) return false;
+  const o = j as Record<string, unknown>;
+  return o.jsonrpc === "2.0" && o.method === "tools/call";
+}
+
+export function tokenizePayload(body: ParsedBody, query?: string): string[] {
+  const seen = new Set<string>();
+  const addFrom = (text: string): void => {
+    for (const match of text.toLowerCase().matchAll(TOKEN_RE)) {
+      const token = match[0];
+      if (token.length >= 2) seen.add(token);
+    }
+  };
+
+  if (body.raw && body.raw.length > 0) addFrom(body.raw.toString("utf8"));
+  if (query && query.length > 0) {
+    const q = query.startsWith("?") ? query.slice(1) : query;
+    try {
+      addFrom(decodeURIComponent(q.replace(/\+/g, " ")));
+    } catch {
+      addFrom(q);
+    }
+  }
+  return Array.from(seen);
+}
+
+export function jaccard(a: string[], b: string[]): number {
+  if (a.length === 0 && b.length === 0) return 1;
+  const setA = new Set(a);
+  const setB = new Set(b);
+  let inter = 0;
+  for (const token of setA) if (setB.has(token)) inter++;
+  const union = setA.size + setB.size - inter;
+  if (union === 0) return 0;
+  return inter / union;
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null) return "null";
+  const t = typeof value;
+  if (t === "string" || t === "number" || t === "boolean") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (t === "object") {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalJson(obj[k])).join(",") + "}";
+  }
+  return "null";
+}
+
+export function hashPayload(body: ParsedBody): string {
+  const h = createHash("sha256");
+  if (body.isJson && body.json !== null) h.update(canonicalJson(body.json));
+  else if (body.raw) h.update(body.raw);
+  return h.digest("hex");
+}
+
+export function pathMatches(pattern: string, path: string): boolean {
+  if (pattern === path) return true;
+  if (pattern.endsWith("*")) return path.startsWith(pattern.slice(0, -1));
+  if (pattern.endsWith("/")) return path.startsWith(pattern);
+  return false;
+}
+
+export function matchRoute(method: string, path: string, routes: RouteConfig[]): RouteConfig | null {
+  const m = method.toUpperCase();
+  for (const route of routes) {
+    const rm = (route.method ?? "*").toUpperCase();
+    if (rm !== "*" && rm !== m) continue;
+    if (pathMatches(route.path, path)) return route;
+  }
+  return null;
+}

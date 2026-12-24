@@ -1,0 +1,498 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { spawn } from "node:child_process";
+import { createServer, request as httpRequest, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { createSqliteStore } from "../src/store.js";
+import type { Store } from "../src/store.js";
+import { createAgentGuard, evaluateRequest } from "../src/guard.js";
+import type { GuardRequest } from "../src/guard.js";
+import { createProxyServer } from "../src/proxy.js";
+import { validateConfig, type AgentGuardConfig } from "../src/config.js";
+
+const VERIFIED_KEY = "verified-key-123";
+
+function baseConfig(overrides: Partial<AgentGuardConfig> = {}): AgentGuardConfig {
+  return {
+    mode: "enforce",
+    targetUrl: "http://127.0.0.1:1",
+    listenPort: 0,
+    listenHost: "127.0.0.1",
+    verifiedKeys: [VERIFIED_KEY],
+    agentIdHeader: "x-agent-id",
+    dailyBudgetUsd: 100,
+    windowSec: 60,
+    maxSimilarCalls: 3,
+    similarityThreshold: 0.8,
+    writeDedupWindowSec: 60,
+    routes: [],
+    mcp: { enabled: true },
+    dbPath: ":memory:",
+    upstreamTimeoutMs: 5000,
+    ...overrides
+  };
+}
+
+function makeReq(
+  method: string,
+  path: string,
+  opts: { headers?: Record<string, string>; body?: unknown; rawBody?: Buffer; query?: string } = {}
+): GuardRequest {
+  const headers: Record<string, string> = { ...(opts.headers ?? {}) };
+  let body: Buffer | null = null;
+  if (opts.rawBody) body = opts.rawBody;
+  else if (opts.body !== undefined) {
+    body = Buffer.from(typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body));
+    if (!headers["content-type"]) headers["content-type"] = "application/json";
+  }
+  return { method, path, query: opts.query ?? "", headers, body, remoteAddress: "127.0.0.1" };
+}
+
+const stores: Store[] = [];
+const servers: Server[] = [];
+
+function newStore(): Store {
+  const store = createSqliteStore(":memory:");
+  stores.push(store);
+  return store;
+}
+
+afterEach(async () => {
+  for (const store of stores.splice(0)) {
+    try { store.close(); } catch { /* ignore */ }
+  }
+  await Promise.all(
+    servers.splice(0).map(
+      (srv) =>
+        new Promise<void>((resolve) => {
+          if (!srv.listening) return resolve();
+          const anySrv = srv as unknown as { closeAllConnections?: () => void };
+          if (typeof anySrv.closeAllConnections === "function") anySrv.closeAllConnections();
+          srv.close(() => resolve());
+        })
+    )
+  );
+});
+
+function listen(server: Server): Promise<number> {
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port));
+  });
+}
+
+describe("identity tagging", () => {
+  it("tags verified, unverified agent, bot, and human", async () => {
+    const store = newStore();
+    const cfg = baseConfig();
+    expect((await evaluateRequest(makeReq("GET", "/ping", { headers: { "x-api-key": VERIFIED_KEY } }), cfg, store)).identity).toBe("verified_agent");
+    expect((await evaluateRequest(makeReq("GET", "/ping", { headers: { "x-api-key": "unknown-key" } }), cfg, store)).identity).toBe("unverified_agent");
+    expect((await evaluateRequest(makeReq("GET", "/ping", { headers: { "user-agent": "my-agent/1.0" } }), cfg, store)).identity).toBe("unverified_bot");
+    expect((await evaluateRequest(makeReq("GET", "/ping", { headers: { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" } }), cfg, store)).identity).toBe("human");
+  });
+});
+
+describe("x-agent-id spoofing protection", () => {
+  it("ignores x-agent-id for unverified_agent callers", async () => {
+    const store = newStore();
+    const cfg = baseConfig();
+    const a = await evaluateRequest(makeReq("GET", "/ping", { headers: { "x-api-key": "attacker-a", "x-agent-id": "victim" } }), cfg, store);
+    const b = await evaluateRequest(makeReq("GET", "/ping", { headers: { "x-api-key": "attacker-b", "x-agent-id": "victim" } }), cfg, store);
+    expect(a.agentId).not.toBe(b.agentId);
+    expect(a.agentId).not.toContain("victim");
+    expect(b.agentId).not.toContain("victim");
+  });
+
+  it("ignores x-agent-id for unverified_bot and human callers", async () => {
+    const store = newStore();
+    const cfg = baseConfig();
+    const bot = await evaluateRequest(makeReq("GET", "/ping", { headers: { "user-agent": "my-bot/1.0", "x-agent-id": "spoofed" } }), cfg, store);
+    const human = await evaluateRequest(makeReq("GET", "/ping", { headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64)", "x-agent-id": "spoofed" } }), cfg, store);
+    expect(bot.agentId).not.toContain("spoofed");
+    expect(human.agentId).not.toContain("spoofed");
+  });
+
+  it("scopes x-agent-id with keyHash for verified_agent callers", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ verifiedKeys: ["key-1", "key-2"] });
+    const a = await evaluateRequest(makeReq("GET", "/ping", { headers: { "x-api-key": "key-1", "x-agent-id": "worker-1" } }), cfg, store);
+    const b = await evaluateRequest(makeReq("GET", "/ping", { headers: { "x-api-key": "key-2", "x-agent-id": "worker-1" } }), cfg, store);
+    expect(a.agentId).toMatch(/^verified_agent:[a-f0-9]{16}:worker-1$/);
+    expect(a.agentId).not.toBe(b.agentId);
+  });
+});
+
+describe("daily budget kill-switch", () => {
+  it("blocks once spent or when next call would overshoot dailyBudgetUsd", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ dailyBudgetUsd: 1.5, routes: [{ path: "/api/cost", method: "POST", costPerCallUsd: 1 }] });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    expect((await evaluateRequest(makeReq("POST", "/api/cost", { headers, body: { n: 1 } }), cfg, store)).verdict).toBe("allowed");
+    const b = await evaluateRequest(makeReq("POST", "/api/cost", { headers, body: { n: 2 } }), cfg, store);
+    expect(b.verdict).toBe("blocked");
+    expect(b.reason).toBe("budget_exceeded");
+    expect(b.status).toBe(429);
+    expect(b.headers?.["Retry-After"]).toBe("3600");
+  });
+
+  it("persists spend across store restarts", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentguard-test-"));
+    const dbPath = join(dir, "guard.db");
+    const cfg = baseConfig({ dailyBudgetUsd: 1, dbPath, routes: [{ path: "/api/cost", method: "POST", costPerCallUsd: 1 }] });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    const s1 = createSqliteStore(dbPath);
+    expect((await evaluateRequest(makeReq("POST", "/api/cost", { headers, body: { n: 1 } }), cfg, s1)).verdict).toBe("allowed");
+    s1.close();
+    const s2 = createSqliteStore(dbPath);
+    expect((await evaluateRequest(makeReq("POST", "/api/cost", { headers, body: { n: 2 } }), cfg, s2)).verdict).toBe("blocked");
+    s2.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe("per-route caps & semantic loop detection", () => {
+  it("enforces maxPerWindow and returns 429", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ routes: [{ path: "/api/rate", method: "GET", maxPerWindow: 2, windowSec: 60 }] });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    expect((await evaluateRequest(makeReq("GET", "/api/rate", { headers }), cfg, store)).verdict).toBe("allowed");
+    expect((await evaluateRequest(makeReq("GET", "/api/rate", { headers }), cfg, store)).verdict).toBe("allowed");
+    const r3 = await evaluateRequest(makeReq("GET", "/api/rate", { headers }), cfg, store);
+    expect(r3.verdict).toBe("blocked");
+    expect(r3.reason).toBe("rate_limit_exceeded");
+  });
+
+  it("detects POST semantic loops with Jaccard similarity", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ maxSimilarCalls: 2, similarityThreshold: 0.8, routes: [{ path: "/api/gen", method: "POST", maxPerWindow: 1000 }] });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    expect((await evaluateRequest(makeReq("POST", "/api/gen", { headers, body: { prompt: "write a blog post about cats and dogs" } }), cfg, store)).verdict).toBe("allowed");
+    expect((await evaluateRequest(makeReq("POST", "/api/gen", { headers, body: { prompt: "write a blog post about cats and dogs please" } }), cfg, store)).verdict).toBe("allowed");
+    const r3 = await evaluateRequest(makeReq("POST", "/api/gen", { headers, body: { prompt: "write a blog post about cats and dogs today" } }), cfg, store);
+    expect(r3.verdict).toBe("blocked");
+    expect(r3.reason).toBe("semantic_loop_detected");
+  });
+
+  it("detects GET query-string semantic loops", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ maxSimilarCalls: 2, similarityThreshold: 0.7, routes: [{ path: "/api/search", method: "GET", maxPerWindow: 1000 }] });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    expect((await evaluateRequest(makeReq("GET", "/api/search", { headers, query: "?q=weather+in+paris" }), cfg, store)).verdict).toBe("allowed");
+    expect((await evaluateRequest(makeReq("GET", "/api/search", { headers, query: "?q=weather+in+paris" }), cfg, store)).verdict).toBe("allowed");
+    const r3 = await evaluateRequest(makeReq("GET", "/api/search", { headers, query: "?q=weather+in+paris+today" }), cfg, store);
+    expect(r3.verdict).toBe("blocked");
+    expect(r3.reason).toBe("semantic_loop_detected");
+  });
+});
+
+describe("duplicate write & MCP handling", () => {
+  it("blocks identical repeat writes unless Idempotency-Key is provided", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ routes: [{ path: "/api/write", method: "POST", maxPerWindow: 1000 }] });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    const body = { item: "widget", qty: 1 };
+    expect((await evaluateRequest(makeReq("POST", "/api/write", { headers, body }), cfg, store)).verdict).toBe("allowed");
+    expect((await evaluateRequest(makeReq("POST", "/api/write", { headers, body }), cfg, store)).status).toBe(409);
+    expect((await evaluateRequest(makeReq("POST", "/api/write", { headers: { ...headers, "idempotency-key": "abc-123" }, body }), cfg, store)).verdict).toBe("allowed");
+  });
+
+  it("honors mcp.enabled toggle", async () => {
+    const storeOn = newStore();
+    const cfgOn = baseConfig({ mcp: { enabled: true }, routes: [{ path: "/mcp", method: "POST", maxPerWindow: 1 }] });
+    const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: {} };
+    const headers = { "x-api-key": VERIFIED_KEY };
+    for (let i = 0; i < 3; i++) {
+      expect((await evaluateRequest(makeReq("POST", "/mcp", { headers, body: init }), cfgOn, storeOn)).verdict).toBe("allowed");
+    }
+
+    const storeOff = newStore();
+    const cfgOff = baseConfig({ mcp: { enabled: false }, routes: [{ path: "/mcp", method: "POST", maxPerWindow: 1 }] });
+    expect((await evaluateRequest(makeReq("POST", "/mcp", { headers, body: init }), cfgOff, storeOff)).verdict).toBe("allowed");
+    expect((await evaluateRequest(makeReq("POST", "/mcp", { headers, body: init }), cfgOff, storeOff)).verdict).toBe("blocked");
+  });
+});
+
+describe("observe mode & validation webhooks", () => {
+  it("logs would_block in observe mode", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ mode: "observe", routes: [{ path: "/api/rate", method: "GET", maxPerWindow: 1 }] });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    expect((await evaluateRequest(makeReq("GET", "/api/rate", { headers }), cfg, store)).verdict).toBe("allowed");
+    expect((await evaluateRequest(makeReq("GET", "/api/rate", { headers }), cfg, store)).verdict).toBe("would_block");
+  });
+
+  it("does not leak credentials in webhook HTTP headers OR JSON body payload.headers", async () => {
+    let capturedHttpHeaders: Record<string, string | string[] | undefined> = {};
+    let capturedBody: Record<string, unknown> = {};
+    const webhook = createServer((req, res) => {
+      capturedHttpHeaders = req.headers;
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        capturedBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ allow: true }));
+      });
+    });
+    servers.push(webhook);
+    const port = await listen(webhook);
+
+    const store = newStore();
+    const cfg = baseConfig({
+      routes: [{ path: "/api/publish", method: "POST", validation: { action: "webhook", webhookUrl: `http://127.0.0.1:${port}/validate`, timeoutMs: 2000 } }]
+    });
+
+    const d = await evaluateRequest(
+      makeReq("POST", "/api/publish", {
+        headers: { "x-api-key": VERIFIED_KEY, authorization: "Bearer super-secret", "content-type": "application/json" },
+        body: { id: 1 }
+      }),
+      cfg,
+      store
+    );
+    expect(d.verdict).toBe("allowed");
+    expect(capturedHttpHeaders["x-api-key"]).toBeUndefined();
+    expect(capturedHttpHeaders["authorization"]).toBeUndefined();
+    const forwardedHeaders = (capturedBody.headers ?? {}) as Record<string, string>;
+    expect(forwardedHeaders["x-api-key"]).toBeUndefined();
+    expect(forwardedHeaders["authorization"]).toBeUndefined();
+    expect(forwardedHeaders["content-type"]).toBe("application/json");
+  });
+
+  it("fails closed when validation webhook times out", async () => {
+    const webhook = createServer((req) => { req.resume(); });
+    servers.push(webhook);
+    const port = await listen(webhook);
+    const store = newStore();
+    const cfg = baseConfig({
+      routes: [{ path: "/api/slow", method: "POST", validation: { action: "webhook", webhookUrl: `http://127.0.0.1:${port}/v`, timeoutMs: 150 } }]
+    });
+    const d = await evaluateRequest(makeReq("POST", "/api/slow", { headers: { "x-api-key": VERIFIED_KEY }, body: { z: 1 } }), cfg, store);
+    expect(d.verdict).toBe("blocked");
+    expect(d.status).toBe(403);
+  });
+});
+
+describe("middleware & end-to-end reverse proxy", () => {
+  it("assigns req.body from raw stream when no body parser ran", async () => {
+    const store = newStore();
+    const guard = createAgentGuard(baseConfig(), store);
+    const app = createServer((req, res) => {
+      void guard.middleware(req, res, () => {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ isBuffer: Buffer.isBuffer((req as any).body), data: JSON.parse((req as any).body.toString("utf8")) }));
+      });
+    });
+    servers.push(app);
+    const port = await listen(app);
+    const res = await fetch(`http://127.0.0.1:${port}/any`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-api-key": VERIFIED_KEY },
+      body: JSON.stringify({ hello: "world" })
+    });
+    const json = (await res.json()) as { isBuffer: boolean; data: { hello: string } };
+    expect(json.isBuffer).toBe(true);
+    expect(json.data.hello).toBe("world");
+  });
+
+  it("proxies allowed requests and blocks duplicates", async () => {
+    const target = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.statusCode = 200;
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    servers.push(target);
+    const targetPort = await listen(target);
+    const store = newStore();
+    const proxy = createProxyServer(
+      baseConfig({ targetUrl: `http://127.0.0.1:${targetPort}`, routes: [{ path: "/api/write", method: "POST", maxPerWindow: 1000 }] }),
+      store
+    );
+    const { port } = await proxy.listen();
+    try {
+      expect((await fetch(`http://127.0.0.1:${port}/__agentguard/health`)).status).toBe(200);
+      expect((await fetch(`http://127.0.0.1:${port}/api/write`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": VERIFIED_KEY }, body: JSON.stringify({ a: 1 }) })).status).toBe(200);
+      expect((await fetch(`http://127.0.0.1:${port}/api/write`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": VERIFIED_KEY }, body: JSON.stringify({ a: 1 }) })).status).toBe(409);
+    } finally {
+      await proxy.close();
+    }
+  });
+});
+
+describe("AgentGuard hardening regressions", () => {
+  it("atomically reserves budget across concurrent async webhook validations", async () => {
+    const webhook = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => setTimeout(() => {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ allow: true }));
+      }, 120));
+    });
+    servers.push(webhook);
+    const port = await listen(webhook);
+    const store = newStore();
+    const cfg = baseConfig({
+      dailyBudgetUsd: 1.5,
+      routes: [{ path: "/charge", method: "POST", costPerCallUsd: 1,
+        validation: { action: "webhook", webhookUrl: `http://127.0.0.1:${port}/validate`, timeoutMs: 1000 } }]
+    });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    const results = await Promise.all([
+      evaluateRequest(makeReq("POST", "/charge", { headers, body: { id: "a" } }), cfg, store),
+      evaluateRequest(makeReq("POST", "/charge", { headers, body: { id: "b" } }), cfg, store)
+    ]);
+    expect(results.filter(r => r.verdict === "allowed")).toHaveLength(1);
+    expect(results.filter(r => r.reason === "budget_exceeded")).toHaveLength(1);
+    expect(store.getSpend("verified_agent:" + (await import("node:crypto")).createHash("sha256").update(VERIFIED_KEY).digest("hex").slice(0,16), new Date().toISOString().slice(0,10))).toBe(1);
+  });
+
+  it("shares the verified principal budget across x-agent-id rotations", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ dailyBudgetUsd: 1.5, routes: [{ path: "/cost", method: "GET", costPerCallUsd: 1 }] });
+    const a = await evaluateRequest(makeReq("GET", "/cost", { headers: { "x-api-key": VERIFIED_KEY, "x-agent-id": "worker-a" } }), cfg, store);
+    const b = await evaluateRequest(makeReq("GET", "/cost", { headers: { "x-api-key": VERIFIED_KEY, "x-agent-id": "worker-b" } }), cfg, store);
+    expect(a.verdict).toBe("allowed");
+    expect(b.verdict).toBe("blocked");
+    expect(a.agentId).not.toBe(b.agentId);
+  });
+
+  it("returns deterministic 413 for proxy bodies over 10 MB", async () => {
+    const target = createServer((req, res) => { req.resume(); res.end("unexpected"); });
+    servers.push(target);
+    const targetPort = await listen(target);
+    const proxy = createProxyServer(baseConfig({ targetUrl: `http://127.0.0.1:${targetPort}` }), newStore());
+    const { port } = await proxy.listen();
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/oversized`, {
+        method: "POST", headers: { "content-type": "application/octet-stream" }, body: Buffer.alloc(10 * 1024 * 1024 + 1)
+      });
+      expect(response.status).toBe(413);
+      expect(await response.json()).toEqual({ error: "payload_too_large", message: "Request body exceeds 10 MB limit." });
+    } finally { await proxy.close(); }
+  });
+
+  it("strips Connection-nominated request and response headers", async () => {
+    let received: Record<string, string | string[] | undefined> = {};
+    const target = createServer((req, res) => {
+      received = req.headers;
+      req.resume();
+      res.setHeader("connection", "x-secret-response");
+      res.setHeader("x-secret-response", "must-not-pass");
+      res.end("ok");
+    });
+    servers.push(target);
+    const targetPort = await listen(target);
+    const proxy = createProxyServer(baseConfig({ targetUrl: `http://127.0.0.1:${targetPort}` }), newStore());
+    const { port } = await proxy.listen();
+    try {
+      const response = await new Promise<{ headers: Record<string, string | string[] | undefined> }>((resolve, reject) => {
+        const req = httpRequest({ hostname: "127.0.0.1", port, path: "/headers", headers: { connection: "keep-alive, x-secret-hop, x-secret-response", "x-secret-hop": "must-not-pass" } }, res => {
+          res.resume(); res.on("end", () => resolve({ headers: res.headers }));
+        });
+        req.on("error", reject); req.end();
+      });
+      expect(received["x-secret-hop"]).toBeUndefined();
+      expect(response.headers["x-secret-response"]).toBeUndefined();
+    } finally { await proxy.close(); }
+  });
+});
+
+  it("returns deterministic 413 from middleware for bodies over 10 MB", async () => {
+    const store = newStore();
+    const guard = createAgentGuard(baseConfig(), store);
+    const app = createServer((req, res) => {
+      void guard.middleware(req, res, () => { res.end("unexpected"); });
+    });
+    servers.push(app);
+    const port = await listen(app);
+    const response = await fetch(`http://127.0.0.1:${port}/oversized-middleware`, {
+      method: "POST", headers: { "content-type": "application/octet-stream" }, body: Buffer.alloc(10 * 1024 * 1024 + 1)
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "payload_too_large", message: "Request body exceeds 10 MB limit." });
+  });
+
+describe("deep QA regression fixes", () => {
+  it("atomically reserves a per-route rate slot before delayed webhook validation", async () => {
+    const webhook = createServer((req, res) => { req.resume(); req.on("end", () => setTimeout(() => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ allow: true })); }, 120)); });
+    servers.push(webhook); const port = await listen(webhook); const store = newStore();
+    const cfg = baseConfig({ routes: [{ path: "/atomic-rate", method: "GET", maxPerWindow: 1, validation: { action: "webhook", webhookUrl: "http://127.0.0.1:" + port + "/v", timeoutMs: 1500 } }] });
+    const results = await Promise.all([evaluateRequest(makeReq("GET", "/atomic-rate"), cfg, store), evaluateRequest(makeReq("GET", "/atomic-rate"), cfg, store)]);
+    expect(results.filter(x => x.verdict === "allowed")).toHaveLength(1); expect(results.find(x => x.reason === "rate_limit_exceeded")?.status).toBe(429);
+  });
+  it("atomically reserves duplicate-write hashes before delayed webhook validation", async () => {
+    const webhook = createServer((req, res) => { req.resume(); req.on("end", () => setTimeout(() => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ allow: true })); }, 120)); });
+    servers.push(webhook); const port = await listen(webhook); const store = newStore();
+    const cfg = baseConfig({ routes: [{ path: "/atomic-write", method: "POST", validation: { action: "webhook", webhookUrl: "http://127.0.0.1:" + port + "/v", timeoutMs: 1500 } }] });
+    const input = makeReq("POST", "/atomic-write", { headers: { "x-api-key": VERIFIED_KEY }, body: { transfer: 100, to: "acct-2" } });
+    const results = await Promise.all([evaluateRequest(input, cfg, store), evaluateRequest(input, cfg, store)]);
+    expect(results.filter(x => x.verdict === "allowed")).toHaveLength(1); expect(results.find(x => x.reason === "duplicate_write_blocked")?.status).toBe(409);
+  });
+  it("rejects webhook redirects without contacting the redirect target", async () => {
+    let secondHits = 0; const second = createServer((req, res) => { secondHits++; req.resume(); res.end(JSON.stringify({ allow: true })); });
+    servers.push(second); const secondPort = await listen(second);
+    const first = createServer((req, res) => { req.resume(); res.writeHead(307, { location: "http://127.0.0.1:" + secondPort + "/internal" }); res.end(); });
+    servers.push(first); const firstPort = await listen(first); const store = newStore();
+    const cfg = baseConfig({ routes: [{ path: "/redirect-check", method: "POST", validation: { action: "webhook", webhookUrl: "http://127.0.0.1:" + firstPort + "/validate", timeoutMs: 1000 } }] });
+    const d = await evaluateRequest(makeReq("POST", "/redirect-check", { body: { canary: "not-forwarded" } }), cfg, store);
+    expect(d.verdict).toBe("blocked"); expect(d.status).toBe(403); expect(d.reason).toBe("validation_rejected"); expect(secondHits).toBe(0);
+  });
+  it("uses integer microdollars for exact $0.30 budget boundaries", async () => {
+    const store = newStore(); const cfg = baseConfig({ dailyBudgetUsd: 0.30, routes: [{ path: "/fractional", method: "GET", costPerCallUsd: 0.10 }] });
+    const results = []; for (let i = 0; i < 4; i++) results.push(await evaluateRequest(makeReq("GET", "/fractional", { headers: { "x-api-key": VERIFIED_KEY } }), cfg, store));
+    expect(results.slice(0, 3).every(x => x.verdict === "allowed")).toBe(true); expect(results[3].verdict).toBe("blocked"); expect(results[3].reason).toBe("budget_exceeded");
+    const principal = "verified_agent:" + (await import("node:crypto")).createHash("sha256").update(VERIFIED_KEY).digest("hex").slice(0, 16);
+    expect(store.getSpend(principal, new Date().toISOString().slice(0,10))).toBe(0.3);
+  });
+  it("strips headers nominated by the upstream response Connection header", async () => {
+    const target = createServer((req, res) => { req.resume(); res.setHeader("Connection", "keep-alive, x-private-response"); res.setHeader("x-private-response", "secret"); res.end("ok"); });
+    servers.push(target); const targetPort = await listen(target); const proxy = createProxyServer(baseConfig({ targetUrl: "http://127.0.0.1:" + targetPort }), newStore()); const address = await proxy.listen();
+    try { const response = await fetch("http://127.0.0.1:" + address.port + "/response-headers"); expect(response.status).toBe(200); expect(response.headers.get("x-private-response")).toBeNull(); await response.text(); } finally { await proxy.close(); }
+  });
+  it("rejects non-finite webhook timeoutMs in config", () => {
+    const raw = { ...baseConfig(), routes: [{ path: "/bad-timeout", method: "POST", validation: { action: "webhook", webhookUrl: "http://127.0.0.1:4000/v", timeoutMs: Infinity } }] };
+    expect(() => validateConfig(raw)).toThrow(/timeoutMs must be a positive number/);
+  });
+  it("rejects non-http webhook URL protocols in config", () => {
+    const raw = { ...baseConfig(), routes: [{ path: "/bad-protocol", method: "POST", validation: { action: "webhook", webhookUrl: "file:///etc/passwd" } }] };
+    expect(() => validateConfig(raw)).toThrow(/must use http/);
+  });
+  it("refunds budget, route slot and duplicate-write reservation after webhook rejection", async () => {
+    let calls = 0; const webhook = createServer((req, res) => { req.resume(); req.on("end", () => { calls++; if (calls === 1) { res.statusCode = 403; res.end("no"); } else { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ allow: true })); } }); });
+    servers.push(webhook); const port = await listen(webhook); const store = newStore();
+    const cfg = baseConfig({ dailyBudgetUsd: 1, routes: [{ path: "/rollback-all", method: "POST", maxPerWindow: 1, costPerCallUsd: 0.5, validation: { action: "webhook", webhookUrl: "http://127.0.0.1:" + port + "/v", timeoutMs: 1000 } }] });
+    const input = makeReq("POST", "/rollback-all", { headers: { "x-api-key": VERIFIED_KEY }, body: { payment: "same" } }); const first = await evaluateRequest(input, cfg, store); const second = await evaluateRequest(input, cfg, store);
+    expect(first.status).toBe(403); expect(second.verdict).toBe("allowed");
+    const principal = "verified_agent:" + (await import("node:crypto")).createHash("sha256").update(VERIFIED_KEY).digest("hex").slice(0,16);
+    expect(store.getSpend(principal, new Date().toISOString().slice(0,10))).toBe(0.5);
+  });
+  it("prunes audit events older than 30 days", () => {
+    const store = newStore(); const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    store.recordEvent({ ts: old, agentId: "qa", identity: "human", method: "GET", path: "/", routeKey: "GET:/", verdict: "allowed", reason: "allowed", spendUsd: 0 });
+    store.prune(Date.now() - 24 * 60 * 60 * 1000); expect(store.getEvents(10)).toHaveLength(0);
+  });
+});
+describe("SQLite multi-process contention", () => {
+  it("serializes 320 reservations across eight independent Node processes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentguard-contention-test-")); const dbPath = join(dir, "shared.db");
+    const day = new Date().toISOString().slice(0, 10);
+    const initial = createSqliteStore(dbPath); initial.close();
+    try {
+      const workerPath = join(process.cwd(), "tests", "sqlite-contention-worker.mjs");
+      const results = await Promise.all(Array.from({ length: 8 }, () => new Promise<{ succeeded:number; rejected:number; errors:number }>((resolve, reject) => {
+        const child = spawn(process.execPath, [workerPath, dbPath, "shared-principal", day, "0.05", "40"], { cwd: process.cwd() });
+        let stdout = ""; let stderr = ""; child.stdout.on("data", chunk => stdout += chunk); child.stderr.on("data", chunk => stderr += chunk);
+        child.on("error", reject); child.on("close", code => { try { if (code !== 0) throw new Error(stderr || "worker exit " + code); resolve(JSON.parse(stdout)); } catch (e) { reject(e); } });
+      })));
+      const totals = results.reduce((a, x) => ({ succeeded:a.succeeded+x.succeeded, rejected:a.rejected+x.rejected, errors:a.errors+x.errors }), { succeeded:0, rejected:0, errors:0 });
+      const verify = createSqliteStore(dbPath); const stored = verify.getSpend("shared-principal", day); verify.close();
+      expect(totals).toEqual({ succeeded:5, rejected:315, errors:0 }); expect(stored).toBe(0.05);
+    } finally { rmSync(dir, { recursive:true, force:true }); }
+  });
+});

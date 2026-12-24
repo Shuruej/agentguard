@@ -1,0 +1,39 @@
+# Dependencies and generated build output
+node_modules/
+dist/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local databases and SQLite sidecars
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+
+# Temporary files and local QA artifacts
+*.tmp
+*.temp
+*.log
+*.pid
+*.seed
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+qa.config.json
+append-contention-test.cjs
+
+# Test coverage output
+coverage/
+.nyc_output/
+
+# Editor and OS files
+.vscode/
+.idea/

@@ -1,0 +1,123 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
+export type Identity = "verified_agent" | "unverified_agent" | "unverified_bot" | "human";
+export type Verdict = "allowed" | "blocked" | "would_block";
+export interface AuditEventInput { ts:number; agentId:string; identity:Identity; method:string; path:string; routeKey:string; verdict:Verdict; reason:string; spendUsd:number; detail?:string; }
+export interface AuditEvent extends AuditEventInput { id:number; }
+export interface Stats { allowed:number; blocked:number; wouldBlock:number; byReason:Record<string,number>; totalSpendUsd:number; totalEvents:number; }
+export interface LoopEntry { tokens:string[]; ts:number; }
+export interface RequestReservation {
+ principalId:string; day:string; amountUsd:number; budgetLimitUsd?:number;
+ routeKey?:string; rateLimit?:number; rateSinceTs?:number; ts:number;
+ payloadHash?:string; writeSinceTs?:number;
+}
+export interface ReservationResult {
+ ok:boolean; reason?:"budget_exceeded"|"rate_limit_exceeded"|"duplicate_write_blocked";
+ spendReserved:boolean; rateHitId?:number; writeId?:number; count?:number;
+}
+export interface Store {
+ recordEvent(e:AuditEventInput):void; addSpend(agentId:string,day:string,usd:number):void; getSpend(agentId:string,day:string):number;
+ reserveSpend(principalId:string,day:string,amount:number,limit:number):boolean; refundSpend(principalId:string,day:string,amount:number):void;
+ reserveRequest(input:RequestReservation):ReservationResult; rollbackRequest(reservation:ReservationResult,principalId:string,day:string,amountUsd:number):void;
+ addRateHit(agentId:string,routeKey:string,ts:number):void; countRateHits(agentId:string,routeKey:string,sinceTs:number):number;
+ hasWrite(agentId:string,routeKey:string,payloadHash:string,sinceTs:number):boolean; addWrite(agentId:string,routeKey:string,payloadHash:string,ts:number):void;
+ addLoopEvent(agentId:string,routeKey:string,tokens:string[],ts:number):void; getLoopEvents(agentId:string,routeKey:string,sinceTs:number):LoopEntry[];
+ prune(beforeTs:number):void; getStats():Stats; getEvents(limit:number):AuditEvent[]; close():void;
+}
+const toMicro=(usd:number):number=>Math.round(usd*1_000_000);
+const SCHEMA=`
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT,ts INTEGER NOT NULL,agent_id TEXT NOT NULL,identity TEXT NOT NULL,method TEXT NOT NULL,path TEXT NOT NULL,route_key TEXT NOT NULL,verdict TEXT NOT NULL,reason TEXT NOT NULL,spend_usd REAL NOT NULL DEFAULT 0,detail TEXT);
+CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE TABLE IF NOT EXISTS daily_spend (agent_id TEXT NOT NULL,day TEXT NOT NULL,spend_usd REAL NOT NULL DEFAULT 0,spend_micro INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(agent_id,day));
+CREATE TABLE IF NOT EXISTS rate_hits (id INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT NOT NULL,route_key TEXT NOT NULL,ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_rate_hits ON rate_hits(agent_id,route_key,ts);
+CREATE TABLE IF NOT EXISTS write_cache (id INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT NOT NULL,route_key TEXT NOT NULL,payload_hash TEXT NOT NULL,ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_write_cache ON write_cache(agent_id,route_key,payload_hash,ts);
+CREATE TABLE IF NOT EXISTS loop_events (id INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT NOT NULL,route_key TEXT NOT NULL,tokens TEXT NOT NULL,ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_loop_events ON loop_events(agent_id,route_key,ts);`;
+export function createSqliteStore(dbPath:string):Store {
+ if(dbPath!==":memory:"&&!dbPath.startsWith("file:")) mkdirSync(dirname(dbPath),{recursive:true});
+ const db=new DatabaseSync(dbPath);
+ db.exec("PRAGMA busy_timeout=5000");
+ if(dbPath!==":memory:") db.exec("PRAGMA journal_mode=WAL");
+ db.exec("PRAGMA synchronous=NORMAL");
+ db.exec(SCHEMA);
+ const q=(sql:string)=>db.prepare(sql);
+ const cols=q("PRAGMA table_info(daily_spend)").all() as Array<{name:string}>;
+ if(!cols.some(c=>c.name==="spend_micro")) {
+  db.exec("ALTER TABLE daily_spend ADD COLUMN spend_micro INTEGER NOT NULL DEFAULT 0");
+  db.exec("UPDATE daily_spend SET spend_micro=CAST(ROUND(spend_usd*1000000) AS INTEGER)");
+ }
+ const busy=(e:unknown)=>{const x=e as {code?:string;message?:string};return x?.code==="SQLITE_BUSY"||x?.code==="SQLITE_LOCKED"||/database is locked|database table is locked/i.test(x?.message??"");};
+ const immediate=<T>(fn:()=>T):T=>{
+  for(let attempt=0;;attempt++){
+   try{
+    db.exec("BEGIN IMMEDIATE");
+    try{const value=fn();db.exec("COMMIT");return value;}
+    catch(e){try{db.exec("ROLLBACK");}catch{}throw e;}
+   }catch(e){
+    if(!busy(e)||attempt>=4)throw e;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,5+Math.floor(Math.random()*16)*(attempt+1));
+   }
+  }
+ };
+ const get=q("SELECT spend_micro,spend_usd FROM daily_spend WHERE agent_id=? AND day=?");
+ const addMicro=q("INSERT INTO daily_spend(agent_id,day,spend_usd,spend_micro) VALUES(?,?,?,?) ON CONFLICT(agent_id,day) DO UPDATE SET spend_micro=daily_spend.spend_micro+excluded.spend_micro,spend_usd=(daily_spend.spend_micro+excluded.spend_micro)/1000000.0");
+ const rateCount=q("SELECT COUNT(*) c FROM rate_hits WHERE agent_id=? AND route_key=? AND ts>=?");
+ const has=q("SELECT 1 one FROM write_cache WHERE agent_id=? AND route_key=? AND payload_hash=? AND ts>=? LIMIT 1");
+ const loopAdd=q("INSERT INTO loop_events(agent_id,route_key,tokens,ts) VALUES(?,?,?,?)");
+ const loopGet=q("SELECT tokens,ts FROM loop_events WHERE agent_id=? AND route_key=? AND ts>=?");
+ return {
+ recordEvent(e){immediate(()=>q("INSERT INTO events(ts,agent_id,identity,method,path,route_key,verdict,reason,spend_usd,detail) VALUES(?,?,?,?,?,?,?,?,?,?)").run(e.ts,e.agentId,e.identity,e.method,e.path,e.routeKey,e.verdict,e.reason,e.spendUsd,e.detail??null));},
+ addSpend(id,day,usd){immediate(()=>addMicro.run(id,day,usd,toMicro(usd)));},
+ getSpend(id,day){const row=get.get(id,day) as any;return row?Number(row.spend_micro??toMicro(Number(row.spend_usd??0)))/1_000_000:0;},
+ reserveSpend(id,day,amount,limit){return immediate(()=>{
+  const row=get.get(id,day) as any;const spent=Number(row?.spend_micro??toMicro(Number(row?.spend_usd??0)));const cost=toMicro(amount),cap=toMicro(limit);
+  if(spent>=cap||spent+cost>cap)return false;
+  if(cost>0)addMicro.run(id,day,cost/1_000_000,cost);
+  return true;
+ });},
+ refundSpend(id,day,amount){immediate(()=>q("UPDATE daily_spend SET spend_micro=MAX(0,spend_micro-?),spend_usd=MAX(0,spend_micro-?)/1000000.0 WHERE agent_id=? AND day=?").run(toMicro(amount),toMicro(amount),id,day));},
+ reserveRequest(input){
+  return immediate(()=>{
+   const row=get.get(input.principalId,input.day) as any;const spent=Number(row?.spend_micro??toMicro(Number(row?.spend_usd??0)));const cost=toMicro(input.amountUsd);
+   if(input.budgetLimitUsd!==undefined){const cap=toMicro(input.budgetLimitUsd);if(spent>=cap||spent+cost>cap)return {ok:false,reason:"budget_exceeded",spendReserved:false} as ReservationResult;}
+   if(input.routeKey!==undefined&&input.rateLimit!==undefined){
+    const count=Number((rateCount.get(input.principalId,input.routeKey,input.rateSinceTs??0) as any)?.c??0);
+    if(count>=input.rateLimit)return {ok:false,reason:"rate_limit_exceeded",spendReserved:false,count} as ReservationResult;
+   }
+   if(input.routeKey!==undefined&&input.payloadHash&&input.writeSinceTs!==undefined&&has.get(input.principalId,input.routeKey,input.payloadHash,input.writeSinceTs)!==undefined)
+    return {ok:false,reason:"duplicate_write_blocked",spendReserved:false} as ReservationResult;
+   if(cost>0)addMicro.run(input.principalId,input.day,cost/1_000_000,cost);
+   let rateHitId:number|undefined,writeId:number|undefined;
+   if(input.routeKey!==undefined&&input.rateLimit!==undefined)rateHitId=Number(q("INSERT INTO rate_hits(agent_id,route_key,ts) VALUES(?,?,?)").run(input.principalId,input.routeKey,input.ts).lastInsertRowid);
+   if(input.routeKey!==undefined&&input.payloadHash&&input.writeSinceTs!==undefined)writeId=Number(q("INSERT INTO write_cache(agent_id,route_key,payload_hash,ts) VALUES(?,?,?,?)").run(input.principalId,input.routeKey,input.payloadHash,input.ts).lastInsertRowid);
+   return {ok:true,spendReserved:cost>0,rateHitId,writeId} as ReservationResult;
+  });
+ },
+ rollbackRequest(reservation,principalId,day,amountUsd){immediate(()=>{
+  if(reservation.rateHitId!==undefined)q("DELETE FROM rate_hits WHERE id=?").run(reservation.rateHitId);
+  if(reservation.writeId!==undefined)q("DELETE FROM write_cache WHERE id=?").run(reservation.writeId);
+  if(reservation.spendReserved){const amount=toMicro(amountUsd);q("UPDATE daily_spend SET spend_micro=MAX(0,spend_micro-?),spend_usd=MAX(0,spend_micro-?)/1000000.0 WHERE agent_id=? AND day=?").run(amount,amount,principalId,day);}
+ });},
+ addRateHit(id,key,ts){immediate(()=>q("INSERT INTO rate_hits(agent_id,route_key,ts) VALUES(?,?,?)").run(id,key,ts));},
+ countRateHits(id,key,since){return Number((rateCount.get(id,key,since) as any)?.c??0);},
+ hasWrite(id,key,hash,since){return has.get(id,key,hash,since)!==undefined;},
+ addWrite(id,key,hash,ts){immediate(()=>q("INSERT INTO write_cache(agent_id,route_key,payload_hash,ts) VALUES(?,?,?,?)").run(id,key,hash,ts));},
+ addLoopEvent(id,key,tokens,ts){immediate(()=>loopAdd.run(id,key,JSON.stringify(tokens),ts));},
+ getLoopEvents(id,key,since){return (loopGet.all(id,key,since) as any[]).map(r=>{let tokens:string[]=[];try{const p=JSON.parse(r.tokens);if(Array.isArray(p)&&p.every((x:any)=>typeof x==="string"))tokens=p;}catch{}return {tokens,ts:Number(r.ts)};});},
+ prune(before){immediate(()=>{q("DELETE FROM rate_hits WHERE ts<?").run(before);q("DELETE FROM write_cache WHERE ts<?").run(before);q("DELETE FROM loop_events WHERE ts<?").run(before);q("DELETE FROM events WHERE ts<?").run(Date.now()-30*24*60*60*1000);});},
+ getStats(){
+  const rows=q("SELECT verdict,COUNT(*) c FROM events GROUP BY verdict").all() as any[];const byReason:Record<string,number>={};
+  for(const r of q("SELECT reason,COUNT(*) c FROM events WHERE verdict!='allowed' GROUP BY reason").all() as any[])byReason[r.reason]=Number(r.c);
+  const spend=Number((q("SELECT COALESCE(SUM(spend_usd),0) s FROM events").get() as any).s);
+  const counts={allowed:0,blocked:0,wouldBlock:0,totalEvents:0};
+  for(const r of rows){const n=Number(r.c);counts.totalEvents+=n;if(r.verdict==="allowed")counts.allowed=n;else if(r.verdict==="blocked")counts.blocked=n;else if(r.verdict==="would_block")counts.wouldBlock=n;}
+  return {...counts,byReason,totalSpendUsd:spend};
+ },
+ getEvents(limit){return (q("SELECT id,ts,agent_id,identity,method,path,route_key,verdict,reason,spend_usd,detail FROM events ORDER BY id DESC LIMIT ?").all(limit) as any[]).map(r=>({id:Number(r.id),ts:Number(r.ts),agentId:r.agent_id,identity:r.identity,method:r.method,path:r.path,routeKey:r.route_key,verdict:r.verdict,reason:r.reason,spendUsd:Number(r.spend_usd),detail:r.detail??undefined}));},
+ close(){db.close();}
+ };
+}

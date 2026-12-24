@@ -1,0 +1,61 @@
+{
+  "mode": "enforce",
+  "targetUrl": "http://127.0.0.1:3000",
+  "listenPort": 8080,
+  "listenHost": "127.0.0.1",
+  "verifiedKeys": ["ag_verified_key_change_me"],
+  "agentIdHeader": "x-agent-id",
+  "dailyBudgetUsd": 5,
+  "windowSec": 60,
+  "maxSimilarCalls": 3,
+  "similarityThreshold": 0.8,
+  "writeDedupWindowSec": 60,
+  "routes": [
+    {
+      "path": "/api/generate",
+      "method": "POST",
+      "maxPerWindow": 20,
+      "windowSec": 60,
+      "costPerCallUsd": 0.02
+    },
+    {
+      "path": "/api/limited",
+      "method": "GET",
+      "maxPerWindow": 2,
+      "windowSec": 60
+    },
+    {
+      "path": "/api/budget-demo",
+      "method": "GET",
+      "costPerCallUsd": 1
+    },
+    {
+      "path": "/api/publish",
+      "method": "POST",
+      "costPerCallUsd": 0.1,
+      "validation": {
+        "action": "webhook",
+        "webhookUrl": "http://127.0.0.1:4000/validate",
+        "timeoutMs": 3000
+      }
+    },
+    {
+      "path": "/api/danger",
+      "method": "*",
+      "validation": {
+        "action": "block"
+      }
+    },
+    {
+      "path": "/mcp",
+      "method": "POST",
+      "maxPerWindow": 100,
+      "windowSec": 60,
+      "costPerCallUsd": 0.001
+    }
+  ],
+  "mcp": { "enabled": true },
+  "inspectionToken": "",
+  "dbPath": "./agentguard.db",
+  "upstreamTimeoutMs": 30000
+}
