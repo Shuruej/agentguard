@@ -1,4 +1,4 @@
-# AgentGuard v1.0
+# AgentGuard v1.0.0-rc.1
 
 > A MIT-licensed reverse proxy and Node.js middleware that applies deterministic
 > request controls to SaaS APIs and HTTP-based MCP servers used by AI agents.

@@ -153,3 +153,8 @@ Important scope: fine-grained tool permission in this test is supplied by the co
 ### Release status
 
 The local build now has a reproducible real-SDK MCP integration test. It is still a locally verified candidate, not an independent security certification or third-party penetration test.
+
+
+## RC1 lock
+
+The verified codebase has been versioned as `1.0.0-rc.1`. CLI version output, package metadata, lockfile and README identify the same release candidate. RC1 is a locally verified pre-release candidate; it is not a claim of independent security certification.

@@ -40,7 +40,7 @@ function parseArgs(argv: string[]): ParsedArgs {
 }
 
 function printUsage(): void {
-  console.log(`AgentGuard v1.0.0
+  console.log(`AgentGuard v1.0.0-rc.1
 
 Usage:
   agentguard init    [--config agentguard.config.json]
@@ -230,7 +230,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "version" || flags.version === "true") {
-    console.log("agentguard 1.0.0");
+    console.log("agentguard 1.0.0-rc.1");
     return;
   }
 
