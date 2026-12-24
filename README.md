@@ -1,4 +1,4 @@
-﻿# AgentGuard
+# AgentGuard
 
 **Deterministic safety and resource controls for AI agents.**
 
