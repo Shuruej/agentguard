@@ -18,6 +18,7 @@ dist/
 *.sqlite3-*
 
 # Temporary files and local QA artifacts
+.agentguard-*.mjs
 *.tmp
 *.temp
 *.log

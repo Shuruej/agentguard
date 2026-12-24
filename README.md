@@ -36,6 +36,7 @@ Requires Node.js **22.5 or newer**.
 npm ci
 npm run build
 npm test
+npm run test:mcp
 ```
 
 ## Quick start

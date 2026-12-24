@@ -187,8 +187,21 @@ function canonicalJson(value: unknown): string {
 
 export function hashPayload(body: ParsedBody): string {
   const h = createHash("sha256");
-  if (body.isJson && body.json !== null) h.update(canonicalJson(body.json));
-  else if (body.raw) h.update(body.raw);
+  if (body.isJson && body.json !== null) {
+    const value = body.json;
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      const message = value as Record<string, unknown>;
+      if (message.jsonrpc === "2.0" && message.method === "tools/call") {
+        // JSON-RPC ids correlate responses; they do not change the requested tool action.
+        const { id: _requestId, ...action } = message;
+        h.update(canonicalJson(action));
+      } else {
+        h.update(canonicalJson(value));
+      }
+    } else {
+      h.update(canonicalJson(value));
+    }
+  } else if (body.raw) h.update(body.raw);
   return h.digest("hex");
 }
 

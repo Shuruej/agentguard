@@ -12,6 +12,7 @@ import { createAgentGuard, evaluateRequest } from "../src/guard.js";
 import type { GuardRequest } from "../src/guard.js";
 import { createProxyServer } from "../src/proxy.js";
 import { validateConfig, type AgentGuardConfig } from "../src/config.js";
+import { hashPayload, parseBody } from "../src/detectors.js";
 
 const VERIFIED_KEY = "verified-key-123";
 
@@ -188,6 +189,14 @@ describe("per-route caps & semantic loop detection", () => {
 });
 
 describe("duplicate write & MCP handling", () => {
+  it("ignores JSON-RPC request ids when fingerprinting repeated MCP tool actions", () => {
+    const first = parseBody(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "transfer", arguments: { amount: 5, to: "acct-1" } } })), "application/json");
+    const retry = parseBody(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "transfer", arguments: { amount: 5, to: "acct-1" } } })), "application/json");
+    const different = parseBody(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "transfer", arguments: { amount: 50, to: "acct-1" } } })), "application/json");
+    expect(hashPayload(first)).toBe(hashPayload(retry));
+    expect(hashPayload(first)).not.toBe(hashPayload(different));
+  });
+
   it("blocks identical repeat writes unless Idempotency-Key is provided", async () => {
     const store = newStore();
     const cfg = baseConfig({ routes: [{ path: "/api/write", method: "POST", maxPerWindow: 1000 }] });

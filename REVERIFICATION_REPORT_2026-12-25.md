@@ -92,3 +92,64 @@ The README's unsupported "production-ready" claim was removed.
 **Technical re-verification: PASS for the scenarios listed above.**
 
 **Release candidate status: CONDITIONAL.** The build, automated suite, package dry-run, SQLite stress reproduction and tested MCP HTTP flow passed. Before calling this a public release candidate, restore/establish Git source control, add a proper self-test/doctor workflow, test against a real MCP server, and decide whether the current webhook-based permission model is sufficient for V1.
+
+
+## Addendum: Doctor and real MCP SDK verification
+
+Date: 2026-12-25
+
+### AgentGuard Doctor
+
+Added `agentguard doctor` and `npm run doctor`, with optional machine-readable `--json` output.
+
+Healthy local fixture:
+- 7 checks passed.
+- 0 failed.
+- 1 expected warning documenting enforcement boundary.
+- Exit code 0.
+
+Unreachable upstream fixture:
+- Upstream connectivity correctly reported failed (`ECONNREFUSED`).
+- Overall `ok=false`.
+- Exit code 1.
+
+Doctor uses a temporary SQLite database for schema/write/read verification and removes it after the check. It checks webhook TCP/TLS reachability only; it does not send test tool calls to production webhooks or prove custom webhook policy correctness.
+
+### Official MCP SDK end-to-end
+
+Added development-only test dependencies and reproducible script:
+`npm run test:mcp`
+
+The test uses:
+- Official `@modelcontextprotocol/sdk` `McpServer`.
+- Official `StreamableHTTPServerTransport`.
+- Official SDK `Client` and `StreamableHTTPClientTransport`.
+- A real local HTTP MCP server using the SDK's Express integration.
+- AgentGuard reverse proxy between the SDK client and server.
+- A local validation webhook.
+
+Observed:
+- Client initialized a session through AgentGuard.
+- Listed both registered tools.
+- First `safe_echo` tool call succeeded.
+- Identical repeat tool call with a new JSON-RPC ID was blocked with HTTP 409.
+- Same tool with different arguments succeeded.
+- A `restricted_operation` call was rejected by the configured validation webhook.
+- Safe tool handler executed exactly twice.
+- Restricted tool handler executed zero times.
+
+This surfaced and fixed a duplicate-detection bug: JSON-RPC request IDs are now excluded from the fingerprint for MCP `tools/call` messages, while tool names and arguments remain fingerprinted.
+
+Important scope: fine-grained tool permission in this test is supplied by the configured webhook. AgentGuard V1 still does not contain a native per-tool permission policy language.
+
+### Final fresh verification after changes
+
+- Unit tests: 32/32 passed.
+- TypeScript build: passed.
+- Real MCP SDK end-to-end: passed.
+- Full npm audit: 0 vulnerabilities.
+- Production npm audit: 0 vulnerabilities.
+
+### Release status
+
+The local build now has a reproducible real-SDK MCP integration test. It is still a locally verified candidate, not an independent security certification or third-party penetration test.
