@@ -17,7 +17,8 @@
     "enabled": true,
     "paths": [
       "/mcp"
-    ]
+    ],
+    "readOnlyTools": []
   },
   "inspectionToken": "",
   "dbPath": "./agentguard.db",

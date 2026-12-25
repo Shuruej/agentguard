@@ -57,6 +57,14 @@ export class PayloadTooLargeError extends Error { constructor(){ super("Request 
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+function isReadOnlyMcpToolCall(body: ReturnType<typeof parseBody>, readOnlyTools: readonly string[] | undefined): boolean {
+  if (!readOnlyTools?.length || !body.isJson || !body.json || typeof body.json !== "object" || Array.isArray(body.json)) return false;
+  const request = body.json as Record<string, unknown>;
+  if (request.jsonrpc !== "2.0" || request.method !== "tools/call" || !request.params || typeof request.params !== "object" || Array.isArray(request.params)) return false;
+  const toolName = (request.params as Record<string, unknown>).name;
+  return typeof toolName === "string" && readOnlyTools.includes(toolName);
+}
+
 export function isMcpRoute(path: string, config: AgentGuardConfig): boolean {
   if (config.mcp?.enabled === false) return false;
   if (/(?:^|\/)mcp(?:\/|$)/i.test(path)) return true;
@@ -160,8 +168,11 @@ export async function evaluateRequest(
   // endpoint must never gain an exemption by sending an MCP-shaped payload.
   const mcpLifecycle = mcpEnabled && mcpRoute && isMcpLifecycle(body);
   const toolsCall = mcpEnabled && mcpRoute && isMcpToolsCall(body);
+  const readOnlyToolCall = toolsCall && isReadOnlyMcpToolCall(body, config.mcp?.readOnlyTools);
 
-  const isMutating = MUTATING_METHODS.has(req.method.toUpperCase()) || toolsCall;
+  // MCP tools are writes by default. Only an operator-configured exact tool-name allowlist
+  // may opt a tools/call out of duplicate-write protection.
+  const isMutating = toolsCall ? !readOnlyToolCall : MUTATING_METHODS.has(req.method.toUpperCase());
   const tokens = tokenizePayload(body, req.query);
   const idemKey = headerValue(req.headers, "idempotency-key")?.trim() || undefined;
   const payloadHash = isMutating ? hashWriteRequest(body, req.method, req.fingerprintPath ?? canonicalPath, req.query) : "";

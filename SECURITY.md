@@ -23,6 +23,8 @@ The supported enforcement boundary is HTTP traffic that traverses the AgentGuard
 
 A report demonstrating a bypass around the documented HTTP enforcement path is in scope. A report involving an unprotected path that is explicitly outside that boundary should explain the deployment configuration and how the path was expected to be protected.
 
+Operators may explicitly list side-effect-free MCP tool names in `mcp.readOnlyTools` to avoid duplicate-write false positives. This is a security-sensitive trust decision: only list tools whose implementation is verified to have no side effects. Unlisted tools remain protected as writes, and the allowlist does not disable route rate limits, budgets or validation.
+
 ## Supported versions
 
 Until a stable release is published, test against the latest release-candidate branch. No stable-version support or response-time commitment is promised yet.

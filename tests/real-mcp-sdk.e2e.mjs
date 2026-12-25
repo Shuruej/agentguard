@@ -106,7 +106,7 @@ const config = {
       timeoutMs: 2000
     }
   }],
-  mcp: { enabled: true },
+  mcp: { enabled: true, readOnlyTools: ["safe_echo"] },
   dbPath: join(dir, "agentguard.db"),
   upstreamTimeoutMs: 5000
 };
@@ -124,13 +124,13 @@ try {
   const listed = await client.listTools();
   const first = await client.callTool({ name: "safe_echo", arguments: { text: "hello" } });
 
-  let duplicateBlocked = false;
-  let duplicateError = "";
+  let readOnlyDuplicateAllowed = false;
+  let readOnlyDuplicateError = "";
   try {
-    await client.callTool({ name: "safe_echo", arguments: { text: "hello" } });
+    const repeated = await client.callTool({ name: "safe_echo", arguments: { text: "hello" } });
+    readOnlyDuplicateAllowed = !repeated.isError;
   } catch (error) {
-    duplicateBlocked = true;
-    duplicateError = String(error.message ?? error);
+    readOnlyDuplicateError = String(error.message ?? error);
   }
 
   const distinct = await client.callTool({ name: "safe_echo", arguments: { text: "different" } });
@@ -148,25 +148,25 @@ try {
     client: "official @modelcontextprotocol/sdk Client + StreamableHTTPClientTransport",
     toolsListed: listed.tools.map((tool) => tool.name),
     firstToolCallSucceeded: !first.isError,
-    duplicateBlocked,
-    duplicateError,
+    readOnlyDuplicateAllowed,
+    readOnlyDuplicateError,
     distinctArgumentsAllowed: !distinct.isError,
     permissionDenied,
     permissionError,
     safeToolExecutions: safeExecutions,
     restrictedToolExecutions: restrictedExecutions,
     validationWebhookCalls: webhookCalls,
-    expected: { safeToolExecutions: 2, restrictedToolExecutions: 0 }
+    expected: { safeToolExecutions: 3, restrictedToolExecutions: 0 }
   };
   console.log(JSON.stringify(result, null, 2));
 
   if (
     !listed.tools.some((tool) => tool.name === "safe_echo") ||
     first.isError ||
-    !duplicateBlocked ||
+    !readOnlyDuplicateAllowed ||
     distinct.isError ||
     !permissionDenied ||
-    safeExecutions !== 2 ||
+    safeExecutions !== 3 ||
     restrictedExecutions !== 0
   ) process.exitCode = 1;
 } finally {

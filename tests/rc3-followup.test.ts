@@ -11,7 +11,7 @@ import { hashPayload, parseBody, tokenizePayload, jaccard, canonicalizePath, nor
 import { validateConfig, defaultConfig, loadConfig, type AgentGuardConfig } from "../src/config.js";
 import { isGloballyRoutableAddress, runValidation } from "../src/validators.js";
 import { createProxyServer } from "../src/proxy.js";
-import { handleInspectionRequest } from "../src/guard.js";
+import { handleInspectionRequest, evaluateRequest } from "../src/guard.js";
 
 const servers: Server[]=[]; const stores: Store[]=[];
 const listen=(s:Server)=>new Promise<number>(resolve=>s.listen(0,"127.0.0.1",()=>resolve((s.address() as AddressInfo).port)));
@@ -127,6 +127,47 @@ describe("RC3 remaining review findings",()=>{
     expect(()=>validateConfig({...b,listenHost:"0.0.0.0",inspectionToken:"short"})).toThrow(/32 characters/);
     expect(()=>validateConfig({...b,listenHost:"0.0.0.0",inspectionToken:"0123456789abcdef0123456789abcdef"})).not.toThrow();
   });
+  it("validates exact MCP read-only tool names and rejects malformed or duplicate entries",()=>{
+    const configured=validateConfig({...base(),mcp:{enabled:true,readOnlyTools:["safe_echo","lookup_record"]}});
+    expect(configured.mcp?.readOnlyTools).toEqual(["safe_echo","lookup_record"]);
+    expect(defaultConfig().mcp?.readOnlyTools).toEqual([]);
+    expect(()=>validateConfig({...base(),mcp:{enabled:true,readOnlyTools:"safe_echo" as any}})).toThrow(/readOnlyTools must be an array/);
+    expect(()=>validateConfig({...base(),mcp:{enabled:true,readOnlyTools:["safe_echo",""]}})).toThrow(/readOnlyTools must be an array/);
+    expect(()=>validateConfig({...base(),mcp:{enabled:true,readOnlyTools:["safe_echo","safe_echo"]}})).toThrow(/duplicate tool names/);
+  });
+
+  it("allows repeated explicitly read-only MCP tools but protects unlisted tools as writes",async()=>{
+    const store=newStore();
+    const cfg=base({maxSimilarCalls:1000,similarityThreshold:1,mcp:{enabled:true,readOnlyTools:["safe_echo"]},routes:[{path:"/mcp",method:"POST",maxPerWindow:1000}]});
+    const request=(id:number,name:string)=>({method:"POST",path:"/mcp",query:"",headers:{"content-type":"application/json","x-api-key":"test-key"},remoteAddress:"127.0.0.1",body:Buffer.from(JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name,arguments:{record:"A-100"}}}))});
+    const safeOne=await evaluateRequest(request(1,"safe_echo"),cfg,store);
+    const safeTwo=await evaluateRequest(request(2,"safe_echo"),cfg,store);
+    expect(safeOne.verdict).toBe("allowed");expect(safeTwo.verdict).toBe("allowed");
+    const writeOne=await evaluateRequest(request(3,"create_demo_record"),cfg,store);
+    const writeTwo=await evaluateRequest(request(4,"create_demo_record"),cfg,store);
+    expect(writeOne.verdict).toBe("allowed");expect(writeTwo.verdict).toBe("blocked");expect(writeTwo.reason).toBe("duplicate_write_blocked");
+  });
+
+  it("keeps route rate limits, budget limits and validation active for read-only MCP tools",async()=>{
+    const request=(id:number,message:string)=>({method:"POST",path:"/mcp",query:"",headers:{"content-type":"application/json","x-api-key":"test-key"},remoteAddress:"127.0.0.1",body:Buffer.from(JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:"safe_echo",arguments:{message}}}))});
+    const rateStore=newStore();
+    const rateConfig=base({maxSimilarCalls:1000,similarityThreshold:1,mcp:{enabled:true,readOnlyTools:["safe_echo"]},routes:[{path:"/mcp",method:"POST",maxPerWindow:1}]});
+    expect((await evaluateRequest(request(1,"first"),rateConfig,rateStore)).verdict).toBe("allowed");
+    const rateLimited=await evaluateRequest(request(2,"second"),rateConfig,rateStore);
+    expect(rateLimited.verdict).toBe("blocked");expect(rateLimited.reason).toBe("rate_limit_exceeded");
+
+    const budgetStore=newStore();
+    const budgetConfig=base({maxSimilarCalls:1000,similarityThreshold:1,dailyBudgetUsd:0.001,mcp:{enabled:true,readOnlyTools:["safe_echo"]},routes:[{path:"/mcp",method:"POST",maxPerWindow:100,costPerCallUsd:0.001}]});
+    expect((await evaluateRequest(request(3,"first"),budgetConfig,budgetStore)).verdict).toBe("allowed");
+    const budgetLimited=await evaluateRequest(request(4,"second"),budgetConfig,budgetStore);
+    expect(budgetLimited.verdict).toBe("blocked");expect(budgetLimited.reason).toBe("budget_exceeded");
+
+    const validationStore=newStore();
+    const validationConfig=base({maxSimilarCalls:1000,similarityThreshold:1,mcp:{enabled:true,readOnlyTools:["safe_echo"]},routes:[{path:"/mcp",method:"POST",maxPerWindow:100,validation:{action:"block"}}]});
+    const validation=await evaluateRequest(request(5,"safe but still validated"),validationConfig,validationStore);
+    expect(validation.verdict).toBe("blocked");expect(validation.reason).toBe("validation_rejected");
+  });
+
   it("denies unmatched routes in generated defaults while preserving library compatibility",()=>{
     const cfg=validateConfig({...base(),defaultPolicy:"deny"});expect(cfg.defaultPolicy).toBe("deny");expect(defaultConfig().defaultPolicy).toBe("deny");expect(defaultConfig().inspectionToken).toHaveLength(64);expect(defaultConfig().inspectionToken).not.toBe(defaultConfig().inspectionToken);expect(defaultConfig().mode).toBe("observe");expect(defaultConfig().routes).toEqual([]);expect(defaultConfig().verifiedKeys).toEqual([]);
     const compatible=validateConfig(base());expect(compatible.defaultPolicy).toBe("allow");

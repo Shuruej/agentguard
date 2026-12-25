@@ -35,7 +35,7 @@ export interface AgentGuardConfig {
   similarityThreshold?: number;
   writeDedupWindowSec?: number;
   routes?: RouteConfig[];
-  mcp?: { enabled?: boolean; paths?: string[] };
+  mcp?: { enabled?: boolean; paths?: string[]; readOnlyTools?: string[] };
   webhookAllowedOrigins?: string[];
   inspectionToken?: string;
   dbPath?: string;
@@ -59,7 +59,7 @@ export function defaultConfig(): AgentGuardConfig {
     similarityThreshold: 0.8,
     writeDedupWindowSec: 60,
     routes: [],
-    mcp: { enabled: true, paths: ["/mcp"] },
+    mcp: { enabled: true, paths: ["/mcp"], readOnlyTools: [] },
     webhookAllowedOrigins: [],
     inspectionToken: randomBytes(32).toString("hex"),
     dbPath: "./agentguard.db",
@@ -248,8 +248,15 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     if (!isRecord(r.mcp)) {
       errors.push("mcp must be an object");
     } else {
-      rejectUnknownKeys(r.mcp, ["enabled", "paths"], "mcp.", errors);
+      rejectUnknownKeys(r.mcp, ["enabled", "paths", "readOnlyTools"], "mcp.", errors);
       if (r.mcp.enabled !== undefined && typeof r.mcp.enabled !== "boolean") errors.push("mcp.enabled must be a boolean");
+      if (r.mcp.readOnlyTools !== undefined) {
+        if (!Array.isArray(r.mcp.readOnlyTools) || r.mcp.readOnlyTools.some(name => typeof name !== "string" || name.trim().length === 0)) {
+          errors.push("mcp.readOnlyTools must be an array of non-empty tool-name strings");
+        } else if (new Set(r.mcp.readOnlyTools).size !== r.mcp.readOnlyTools.length) {
+          errors.push("mcp.readOnlyTools must not contain duplicate tool names");
+        }
+      }
       if (r.mcp.paths !== undefined) {
         if (!Array.isArray(r.mcp.paths) || r.mcp.paths.some(path => typeof path !== "string" || path.length === 0)) errors.push("mcp.paths must be an array of non-empty path strings");
         else {
@@ -271,6 +278,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
   }
 
   const mcpEnabled = isRecord(r.mcp) && typeof r.mcp.enabled === "boolean" ? r.mcp.enabled : true;
+  const mcpReadOnlyTools = isRecord(r.mcp) && Array.isArray(r.mcp.readOnlyTools) ? r.mcp.readOnlyTools.filter((name): name is string => typeof name === "string") : [];
   const mcpPaths = isRecord(r.mcp) && Array.isArray(r.mcp.paths) ? r.mcp.paths.filter((path): path is string => typeof path === "string").map(path => {
     const wildcard = path.endsWith("/*");
     const base = wildcard ? path.slice(0,-2) : path;
@@ -291,7 +299,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     similarityThreshold: typeof r.similarityThreshold === "number" ? r.similarityThreshold : 0.8,
     writeDedupWindowSec: typeof r.writeDedupWindowSec === "number" ? r.writeDedupWindowSec : 60,
     routes,
-    mcp: { enabled: mcpEnabled, paths: mcpPaths },
+    mcp: { enabled: mcpEnabled, paths: mcpPaths, readOnlyTools: mcpReadOnlyTools },
     webhookAllowedOrigins,
     inspectionToken: typeof r.inspectionToken === "string" ? r.inspectionToken : undefined,
     dbPath: typeof r.dbPath === "string" ? r.dbPath : "./agentguard.db",

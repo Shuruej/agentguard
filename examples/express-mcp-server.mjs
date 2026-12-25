@@ -80,7 +80,7 @@ const config = validateConfig({
   routes: [
     { path: "/mcp", method: "POST", maxPerWindow: 100, windowSec: 60 }
   ],
-  mcp: { enabled: true, paths: ["/mcp"] }
+  mcp: { enabled: true, paths: ["/mcp"], readOnlyTools: ["safe_echo"] }
 });
 
 const store = createSqliteStore(config.dbPath);

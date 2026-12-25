@@ -39,7 +39,7 @@ SQLite database using the pinned `better-sqlite3` native runtime driver through 
 | --- | --- |
 | Modes | `observe` logs `would_block` and lets traffic pass; `enforce` blocks with HTTP status and headers |
 | Identity tagging | `verified_agent`, `unverified_agent`, `unverified_bot`, `human`; conflicting `Authorization` and `x-api-key` credentials are rejected with HTTP 400; verified `x-agent-id` values are scoped to the API-key hash |
-| MCP lifecycle handling | JSON-RPC lifecycle methods are exempt from route rate limits only on recognized MCP routes; ordinary REST routes cannot obtain this exemption by sending MCP-shaped JSON. Batch arrays are rejected on MCP routes; MCP requests require UTF-8 JSON and reject non-identity `Content-Encoding` with HTTP 415 |
+| MCP lifecycle and tool safety | JSON-RPC lifecycle methods are exempt from route rate limits only on recognized MCP routes; ordinary REST routes cannot obtain this exemption by sending MCP-shaped JSON. Batch arrays are rejected; MCP requests require UTF-8 JSON and identity content encoding. MCP `tools/call` is a write by default; exact names in `mcp.readOnlyTools` opt out of duplicate-write protection while retaining route limits, budgets and validation. |
 | Canonical paths | Policy matching uses a lowercase canonical path; upstream forwarding uses the same traversal-safe decoding, separator and dot-segment normalization while preserving caller path casing. Encoded separators and ambiguous control/delimiter bytes are rejected with HTTP 400. |
 | Unmatched routes | `defaultPolicy: "allow" | "deny"`; generated configuration defaults to `deny`. Configurations that omit the field retain `allow` for backward compatibility, and `agentguard doctor` warns. |
 | Semantic loop detection | Sliding-window Jaccard similarity on safe/read requests by default; mutating routes can opt in with `semanticLoopDetection: true` when similar-but-not-identical writes indicate a loop. It is off by default on writes to avoid flagging legitimate bulk operations. |
@@ -56,7 +56,7 @@ SQLite database using the pinned `better-sqlite3` native runtime driver through 
 
 The generated starter configuration is deliberately non-disruptive: `mode` starts as `observe`, unmatched routes use `defaultPolicy: "deny"`, `routes` and `verifiedKeys` start empty, and MCP HTTP handling is enabled for `/mcp`. Observe mode records `would_block` decisions but does not enforce ordinary policy violations. Add explicit route rules and verified API keys, run `agentguard doctor`, inspect the decisions, then switch to `mode: "enforce"` when the policy matches your application. Protocol-invalid MCP requests and conflicting credentials remain hard errors.
 
-Every supported setting can be overridden in the JSON config. Global defaults cover the general budget, rate window, semantic-loop threshold, write-deduplication window, listener, upstream timeout, database path, MCP paths and `webhookAllowedOrigins`. Webhook validation requires an exact scheme/host/port origin in that allowlist. Route-level settings override the global rate window and add per-route request limits, costs and validation. Unknown keys and invalid values are rejected instead of silently ignored. See [Configuration reference](CONFIGURATION.md) for the beginner, custom and advanced configuration levels, supported fields, defaults and decision explanations.
+Every supported setting can be overridden in the JSON config. Global defaults cover the general budget, rate window, semantic-loop threshold, write-deduplication window, listener, upstream timeout, database path, MCP paths, the exact `mcp.readOnlyTools` allowlist and `webhookAllowedOrigins`. Webhook validation requires an exact scheme/host/port origin in that allowlist. Route-level settings override the global rate window and add per-route request limits, costs and validation. Unknown keys and invalid values are rejected instead of silently ignored. See [Configuration reference](CONFIGURATION.md) for the beginner, custom and advanced configuration levels, supported fields, defaults and decision explanations.
 
 ## MCP server example
 
@@ -70,6 +70,8 @@ node examples/express-mcp-server.mjs
 ```
 
 The example listens on `http://127.0.0.1:8080/mcp` and protects the backend MCP server on port `3001`. Configure your MCP client to use that URL and send the same `x-api-key` header. It starts in `observe` mode; switch to `enforce` only after checking the example policy.
+
+MCP `tools/call` is protected as a write unless the operator explicitly lists its exact tool name in `mcp.readOnlyTools`. Only add tools whose implementation is guaranteed to have no side effects. An allowlisted tool still consumes configured rate and budget limits and still passes through validation hooks.
 
 ## Install, build and test
 
