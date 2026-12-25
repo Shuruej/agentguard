@@ -113,6 +113,7 @@ describe("RC3 remaining review findings",()=>{
     expect(()=>validateConfig({...b,routes:[{path:"/api/*",method:"POST"},{path:"/api/pay",method:"POST"}]})).toThrow(/shadowed/);
     expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",maxPerWindow:0}]})).toThrow(/positive integer/);
     expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",semanticLoopDetection:"yes" as any}]})).toThrow(/semanticLoopDetection/);
+    expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",releaseWriteOn4xx:"yes" as any}]})).toThrow(/releaseWriteOn4xx/);
     expect(()=>validateConfig({...b,requestBodyTimeoutMs:100})).toThrow(/greater than or equal/);
     expect(validateConfig({...b,routes:[{path:"/x",method:"POST",semanticLoopDetection:true}]}).routes?.[0]?.semanticLoopDetection).toBe(true);
     expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",validation:{action:"webhook",webhookUrl:"http://127.0.0.1:4000",timeoutMs:60000}}]})).toThrow(/timeoutMs/);
@@ -149,6 +150,50 @@ describe("RC3 remaining review findings",()=>{
     let leaked:string|undefined;const target=createServer((req,res)=>{leaked=req.headers["x-agentguard-token"] as string|undefined;req.resume();res.end("ok");});servers.push(target);const port=await listen(target);const proxy=createProxyServer(base({targetUrl:`http://127.0.0.1:${port}`,inspectionToken:"secret-token"}),newStore());const addr=await proxy.listen();
     try{const response=await fetch(`http://127.0.0.1:${addr.port}/ordinary`,{headers:{"x-agentguard-token":"secret-token"}});expect(response.status).toBe(200);await response.text();expect(leaked).toBeUndefined();}finally{await proxy.close();}
   });
+  it("accepts only the exact inspection token", async () => {
+    const cfg = base({ inspectionToken: "constant-time-test-token" });
+    const store = newStore();
+    let status = 200;
+    let body = "";
+    const res: any = { setHeader() {}, end(value: string) { body = value; } };
+    Object.defineProperty(res, "statusCode", { get: () => status, set: (value) => { status = value; } });
+    for (const supplied of ["wrong-token", "constant-time-test-tokeX"]) {
+      status = 200; body = "";
+      const handled = await handleInspectionRequest({ url: "/__agentguard/stats", headers: { "x-agentguard-token": supplied } }, res, cfg, store);
+      expect(handled).toBe(true);
+      expect(status).toBe(401);
+    }
+    status = 200; body = "";
+    const accepted = await handleInspectionRequest({ url: "/__agentguard/stats", headers: { "x-agentguard-token": "constant-time-test-token" } }, res, cfg, store);
+    expect(accepted).toBe(true);
+    expect(status).toBe(200);
+  });
+
+  it("applies conservative and opted-in 4xx write outcomes in middleware mode", async () => {
+    const { createAgentGuard } = await import("../src/guard.js");
+    for (const releaseWriteOn4xx of [false, true]) {
+      const store = newStore();
+      const cfg = base({ mode: "enforce", routes: [{ path: "/middleware-write", method: "POST", maxPerWindow: 10, releaseWriteOn4xx }] });
+      const guard = createAgentGuard(cfg, store);
+      const makeReq = () => ({ url: "/middleware-write", method: "POST", headers: { "x-api-key": "test-key", "content-type": "application/json" }, body: Buffer.from('{"value":1}'), socket: { remoteAddress: "127.0.0.1" } });
+      const makeRes = (statusCode = 200) => {
+        const listeners = new Map<string, () => void>();
+        return { statusCode, setHeader() {}, end() {}, once(event: string, callback: () => void) { listeners.set(event, callback); }, emit(event: string) { listeners.get(event)?.(); } } as any;
+      };
+      const firstRes = makeRes(400);
+      let firstNext = false;
+      await guard.middleware(makeReq(), firstRes, () => { firstNext = true; });
+      expect(firstNext).toBe(true);
+      firstRes.emit("finish");
+      const retryRes = makeRes();
+      let retryNext = false;
+      await guard.middleware(makeReq(), retryRes, () => { retryNext = true; });
+      expect(retryNext).toBe(releaseWriteOn4xx);
+      expect(retryRes.statusCode).toBe(releaseWriteOn4xx ? 200 : 409);
+      expect(store.getUnresolvedWrites(10)[0]?.state).toBe(releaseWriteOn4xx ? "pending" : "uncertain");
+    }
+  });
+
 });
 
 

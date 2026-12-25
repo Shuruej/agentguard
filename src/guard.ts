@@ -39,6 +39,7 @@ export interface GuardDecision {
   routeKey: string;
   detail?: string;
   writeReservationId?: number;
+  releaseWriteOn4xx?: boolean;
 }
 
 export interface AgentGuard {
@@ -323,7 +324,7 @@ export async function evaluateRequest(
   });
   applyState();
 
-  return { verdict: "allowed", identity, agentId, reason: "allowed", spendUsd: cost, routeKey, writeReservationId: reservation?.writeId };
+  return { verdict: "allowed", identity, agentId, reason: "allowed", spendUsd: cost, routeKey, writeReservationId: reservation?.writeId, releaseWriteOn4xx: route?.releaseWriteOn4xx === true };
 }
 
 export function writeDecision(res: any, decision: GuardDecision): void {
@@ -335,11 +336,18 @@ export function writeDecision(res: any, decision: GuardDecision): void {
   res.end(JSON.stringify(decision.responseBody ?? { error: decision.reason }));
 }
 
+function constantTimeStringEqual(candidate: string | undefined, expected: string): boolean {
+  if (candidate === undefined) return false;
+  const candidateBytes = Buffer.from(candidate, "utf8");
+  const expectedBytes = Buffer.from(expected, "utf8");
+  if (candidateBytes.length !== expectedBytes.length) return false;
+  return timingSafeEqual(candidateBytes, expectedBytes);
+}
+
 function isInspectionAllowed(req: any, config: AgentGuardConfig): boolean {
-  if (config.inspectionToken && config.inspectionToken.length > 0) {
-    return headerValue(req.headers ?? {}, "x-agentguard-token") === config.inspectionToken;
-  }
-  return false;
+  const expected = config.inspectionToken;
+  if (!expected) return false;
+  return constantTimeStringEqual(headerValue(req.headers ?? {}, "x-agentguard-token"), expected);
 }
 
 export async function handleInspectionRequest(
@@ -495,7 +503,7 @@ export function createAgentGuard(config: AgentGuardConfig, store: Store): AgentG
       res.once("finish", () => {
         const status = Number(res.statusCode ?? 0);
         if (status >= 200 && status < 300) settle("committed");
-        else if (status >= 400 && status < 500) store.completeWrite(decision.writeReservationId!, "released");
+        else if (decision.releaseWriteOn4xx === true && status >= 400 && status < 500) store.completeWrite(decision.writeReservationId!, "released");
         else settle("uncertain");
       });
       res.once("close", () => { if (!res.writableFinished) settle("uncertain"); });

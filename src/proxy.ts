@@ -125,6 +125,7 @@ function forward(
   canonicalPath: string,
   forwardingPath: string,
   query: string,
+  releaseWriteOn4xx: boolean,
   activeUpstreams: Set<http.ClientRequest>
 ): Promise<WriteOutcome> {
   return new Promise((resolve) => {
@@ -159,7 +160,7 @@ function forward(
       const status = upRes.statusCode ?? 502;
       const outcome: WriteOutcome = status >= 200 && status < 300
         ? "committed"
-        : status >= 400 && status < 500 ? "released" : "uncertain";
+        : releaseWriteOn4xx && status >= 400 && status < 500 ? "released" : "uncertain";
       try {
         res.writeHead(status, filterResponseHeaders(upRes.headers));
       } catch {
@@ -309,7 +310,7 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
 
       res.setHeader("x-agentguard-verdict", decision.verdict);
       res.setHeader("x-agentguard-reason", decision.reason);
-      const outcome = await forward(req, res, target, body, config, canonicalPath, forwardingPath, query, activeUpstreams);
+      const outcome = await forward(req, res, target, body, config, canonicalPath, forwardingPath, query, decision.releaseWriteOn4xx === true, activeUpstreams);
       if (decision.writeReservationId !== undefined) store.completeWrite(decision.writeReservationId, outcome);
     } finally {
       bodyResult.release();

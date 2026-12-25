@@ -43,7 +43,7 @@ SQLite database using the pinned `better-sqlite3` native runtime driver through 
 | Canonical paths | Policy matching uses a lowercase canonical path; upstream forwarding uses the same traversal-safe decoding, separator and dot-segment normalization while preserving caller path casing. Encoded separators and ambiguous control/delimiter bytes are rejected with HTTP 400. |
 | Unmatched routes | `defaultPolicy: "allow" | "deny"`; generated configuration defaults to `deny`. Configurations that omit the field retain `allow` for backward compatibility, and `agentguard doctor` warns. |
 | Semantic loop detection | Sliding-window Jaccard similarity on safe/read requests by default; mutating routes can opt in with `semanticLoopDetection: true` when similar-but-not-identical writes indicate a loop. It is off by default on writes to avoid flagging legitimate bulk operations. |
-| Duplicate write guard | Tracks writes as `pending`, `committed`, `released`, or `uncertain`; blocks active duplicates with `409`. A completed upstream `2xx` commits, a `4xx` releases, and a `5xx`/timeout/socket error remains uncertain. |
+| Duplicate write guard | Tracks writes as `pending`, `committed`, `released`, or `uncertain`; blocks active duplicates with `409`. A completed upstream `2xx` commits. Every non-`2xx` outcome remains `uncertain` by default; a route can opt into releasing on `4xx` only when its upstream contract guarantees that no side effect can have occurred. |
 | Idempotency-Key | Does not disable duplicate protection. The key is scoped to principal + route + payload; reusing a key with a different payload returns `422 idempotency_key_conflict`. |
 | Per-route caps and daily budget | Route rate limits and a SQLite-persisted daily budget limit |
 | Reverse-proxy request-body resource limits | 10 MiB per body, 64 MiB aggregate buffered bodies and 32 concurrent body reads; stalled bodies time out and release capacity; excess in-flight load receives HTTP 503 with Retry-After |
@@ -146,12 +146,14 @@ If you use the example JSON instead of `agentguard init`, set a private `inspect
 A mutating request is reserved as `pending` before validation and forwarding so concurrent duplicates cannot race through the proxy. After the upstream outcome is known:
 
 - Upstream `2xx`: reservation becomes `committed` for `writeDedupWindowSec`.
-- Upstream `4xx`: reservation is released, allowing a corrected or legitimate retry.
-- Upstream `5xx`, timeout, socket failure, or an indeterminate response: reservation becomes `uncertain`; retries are blocked with `409` and the response detail identifies `state=uncertain`.
+- Upstream non-`2xx` responses, including `4xx`: reservation becomes `uncertain`; retries are blocked with `409` until the upstream outcome is checked. This is conservative because an HTTP status alone does not prove that no side effect occurred.
+- A route may set `releaseWriteOn4xx: true` only when the upstream API guarantees that every `4xx` response occurs before any side effect. In that case, a `4xx` releases the reservation and permits a corrected retry.
 
 A timeout does not prove that the upstream failed to perform its side effect. Pending and uncertain reservations remain protected beyond writeDedupWindowSec and are not removed by routine pruning. Committed and released records are pruned after 24 hours. Operators should reconcile an uncertain operation with the upstream system before retrying it.
 
 An `Idempotency-Key` is recorded alongside the principal, route and payload hash. Reusing the same key with a different payload returns HTTP `422`. Repeating an already-reserved payload remains blocked even if a client supplies a new or random key. AgentGuard does not replay a previously stored upstream response; the upstream service should also implement its own idempotency contract for consequential writes.
+
+The duplicate-write fingerprint includes the HTTP method, normalized path, exact query string and canonical request body. Query parameters are not reordered or semantically normalized because parameter ordering and encoding can be application- or signature-sensitive. Use a stable `Idempotency-Key` and the upstream service?s own idempotency contract for consequential operations; do not rely on payload similarity to identify semantically equivalent requests.
 
 ## Path normalization
 

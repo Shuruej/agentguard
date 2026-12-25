@@ -93,10 +93,21 @@ describe("AgentGuard RC2 P0/P1 hardening",()=>{
     }finally{await proxy.close();}
   });
 
+  it("keeps a write uncertain after upstream 4xx unless the route explicitly opts into release",async()=>{
+    let hits=0;
+    const target=createServer((req,res)=>{hits++;req.resume();res.statusCode=400;res.end("rejected after application handling");});servers.push(target);const targetPort=await listen(target);
+    const {proxy,port}=await proxyFor(targetPort,[{path:"/conservative400",method:"POST",maxPerWindow:100}]);
+    try{
+      const first=await request(port,"/conservative400",{charge:1},{"idempotency-key":"key-conservative-400"});
+      const retry=await request(port,"/conservative400",{charge:1},{"idempotency-key":"key-conservative-400"});
+      expect(first.status).toBe(400);expect(retry.status).toBe(409);expect(JSON.parse(retry.body).state).toBe("uncertain");expect(hits).toBe(1);
+    }finally{await proxy.close();}
+  });
+
   it("releases a write reservation after an upstream 4xx so a legitimate retry reaches upstream",async()=>{
     let hits=0;
     const target=createServer((req,res)=>{hits++;req.resume();res.statusCode=400;res.end("rejected");});servers.push(target);const targetPort=await listen(target);
-    const {proxy,port}=await proxyFor(targetPort,[{path:"/fail400",method:"POST",maxPerWindow:100}]);
+    const {proxy,port}=await proxyFor(targetPort,[{path:"/fail400",method:"POST",maxPerWindow:100,releaseWriteOn4xx:true}]);
     try{
       const first=await request(port,"/fail400",{charge:1},{"idempotency-key":"key-400"});
       const second=await request(port,"/fail400",{charge:1},{"idempotency-key":"key-400"});

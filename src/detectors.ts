@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { TextDecoder } from "node:util";
 import type { RouteConfig } from "./config.js";
 import type { Identity } from "./store.js";
 
@@ -161,8 +162,11 @@ export function parseBody(buf: Buffer | null, contentType?: string): ParsedBody 
   const looksJson = ct.includes("json") || firstNonWhitespace === 0x7b || firstNonWhitespace === 0x5b;
   if (looksJson) {
     try {
-      const jsonBytes = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf ? buf.subarray(3) : buf;
-      const json = JSON.parse(jsonBytes.toString("utf8"));
+      // Buffer.toString("utf8") silently replaces malformed byte sequences with U+FFFD.
+      // MCP requires UTF-8, so decode strictly before parsing rather than accepting
+      // a transformed representation that differs from the bytes sent upstream.
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+      const json = JSON.parse(decoded.replace(/^\uFEFF/, ""));
       return { raw: buf, json, isJson: true };
     } catch {
       return { raw: buf, json: null, isJson: false };

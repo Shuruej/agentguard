@@ -16,6 +16,8 @@ export interface RouteConfig {
   windowSec?: number;
   costPerCallUsd?: number;
   semanticLoopDetection?: boolean;
+  /** Release a write reservation on upstream 4xx only when this API guarantees no side effect occurred. */
+  releaseWriteOn4xx?: boolean;
   validation?: ValidationConfig;
 }
 
@@ -173,7 +175,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
           errors.push(`routes[${i}] must be an object`);
           return;
         }
-        rejectUnknownKeys(rt, ["path","method","maxPerWindow","windowSec","costPerCallUsd","semanticLoopDetection","validation"], `routes[${i}].`, errors);
+        rejectUnknownKeys(rt, ["path","method","maxPerWindow","windowSec","costPerCallUsd","semanticLoopDetection","releaseWriteOn4xx","validation"], `routes[${i}].`, errors);
         let canonicalRoutePath = "";
         if (typeof rt.path === "string") {
           try { canonicalRoutePath = canonicalizePath(rt.path); }
@@ -192,6 +194,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
           seenRoutes.push({method,path:canonicalRoutePath,index:i});
         }
         if (rt.semanticLoopDetection !== undefined && typeof rt.semanticLoopDetection !== "boolean") errors.push("routes[" + i + "].semanticLoopDetection must be a boolean");
+        if (rt.releaseWriteOn4xx !== undefined && typeof rt.releaseWriteOn4xx !== "boolean") errors.push("routes[" + i + "].releaseWriteOn4xx must be a boolean");
         for (const k of ["maxPerWindow", "windowSec", "costPerCallUsd"] as const) {
           const v = rt[k];
           if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0 || (k === "costPerCallUsd" && v > Number.MAX_SAFE_INTEGER / 1_000_000) || (k !== "costPerCallUsd" && (!Number.isInteger(v) || v < 1))) ) {
@@ -234,6 +237,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
           windowSec: typeof rt.windowSec === "number" ? rt.windowSec : undefined,
           costPerCallUsd: typeof rt.costPerCallUsd === "number" ? rt.costPerCallUsd : undefined,
           semanticLoopDetection: typeof rt.semanticLoopDetection === "boolean" ? rt.semanticLoopDetection : undefined,
+          releaseWriteOn4xx: rt.releaseWriteOn4xx === true,
           validation
         });
       });

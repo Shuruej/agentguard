@@ -13,6 +13,8 @@ All notable AgentGuard changes are recorded here. This project is currently in r
 - Added strict configuration validation, safer generated starter defaults, Windows BOM support and route-level semantic-loop overrides.
 - Made write reservations atomic across budget, route-rate and duplicate-write checks before asynchronous webhook validation.
 - Added write reservation inspection and guarded reconciliation for pending or uncertain operations.
+- Hardened inspection-token verification with constant-time comparison and rejected malformed UTF-8 JSON before MCP forwarding.
+- Made non-2xx write outcomes conservative by default; route-level `releaseWriteOn4xx` is an explicit opt-in for APIs that guarantee pre-side-effect 4xx responses.
 - Added bounded graceful shutdown, uncertain outcomes for interrupted upstream writes, and safe cancellation of writes that have not yet reached the upstream.
 - Rejected webhook redirects, tightened timeout validation and expanded webhook request representations.
 - Switched SQLite persistence to pinned `better-sqlite3` 12.6.2, WAL mode and `synchronous=FULL` for durable write reservations.

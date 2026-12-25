@@ -100,4 +100,21 @@ describe("AgentGuard RC3 reproduced-finding fixes",()=>{
       expect(statuses).toContain(503);expect(health).toBe(200);expect(latency).toBeLessThan(1000);
     }finally{for(const req of reqs)req.destroy();await delay(100);await proxy.close();}
   });
+  it("rejects malformed UTF-8 JSON on MCP routes before forwarding", async () => {
+    let hits = 0;
+    const target = createServer((req, res) => { hits++; req.resume(); res.end("unexpected"); });
+    servers.push(target);
+    const tp = await listen(target);
+    const { proxy, port } = await proxyFor(tp, [{ path: "/mcp", method: "POST", maxPerWindow: 100 }]);
+    const prefix = Buffer.from('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"demo","arguments":{"value":"');
+    const suffix = Buffer.from('"}}}');
+    const invalidUtf8Body = Buffer.concat([prefix, Buffer.from([0xff]), suffix]);
+    try {
+      const response = await rawRequest(port, "/mcp", invalidUtf8Body, { "content-type": "application/json", "x-api-key": KEY });
+      expect(response.status).toBe(400);
+      expect(JSON.parse(response.body).error).toBe("mcp_invalid_json");
+      expect(hits).toBe(0);
+    } finally { await proxy.close(); }
+  });
+
 });

@@ -47,6 +47,8 @@ All supported settings are edited in `agentguard.config.json`. Unknown keys and 
 | `similarityThreshold` | `0.8` | Similarity threshold from greater than zero through `1`. |
 | `writeDedupWindowSec` | `60` | Window for committed/released write deduplication records. Pending and uncertain writes remain protected beyond this window. |
 
+A route may set `releaseWriteOn4xx: true` only when the upstream API contract guarantees that every 4xx response occurs before any side effect. Otherwise, non-2xx outcomes remain `uncertain` and must be reconciled before retrying.
+
 ### Route-level overrides
 
 Each entry in `routes` supports:
@@ -57,6 +59,7 @@ Each entry in `routes` supports:
 - `windowSec`: positive integer window override for this route.
 - `costPerCallUsd`: non-negative cost charged to the daily budget.
 - `semanticLoopDetection`: optional boolean override. Defaults to enabled for non-mutating methods and disabled for `POST`, `PUT`, `PATCH`, `DELETE`, and MCP tool calls. Set `true` on a mutating route only when similar payloads genuinely indicate a loop in that workload.
+- `releaseWriteOn4xx`: optional boolean, default `false`. Set `true` only when the upstream API guarantees that every `4xx` response occurs before any side effect. Otherwise, non-`2xx` write outcomes remain `uncertain` and block retries until reconciled.
 - `validation`: `{ "action": "block" }` or `{ "action": "webhook", "webhookUrl": "https://...", "timeoutMs": 3000 }`.
 
 Example:
