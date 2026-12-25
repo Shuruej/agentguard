@@ -8,6 +8,7 @@ export const MCP_LIFECYCLE_METHODS = new Set<string>([
   "notifications/initialized",
   "tools/list",
   "resources/list",
+  "resources/templates/list",
   "prompts/list",
   "ping"
 ]);
@@ -181,6 +182,20 @@ export function isMcpLifecycle(body: ParsedBody): boolean {
   const o = j as Record<string, unknown>;
   if (o.jsonrpc !== "2.0") return false;
   return typeof o.method === "string" && MCP_LIFECYCLE_METHODS.has(o.method);
+}
+
+const MCP_READ_ONLY_METHODS = new Set<string>([
+  "resources/read",
+  "prompts/get",
+  "completion/complete",
+  "server/discover"
+]);
+
+export function isMcpReadOnlyMethod(body: ParsedBody): boolean {
+  const j = body.json;
+  if (!body.isJson || !j || typeof j !== "object" || Array.isArray(j)) return false;
+  const request = j as Record<string, unknown>;
+  return request.jsonrpc === "2.0" && typeof request.method === "string" && MCP_READ_ONLY_METHODS.has(request.method);
 }
 
 export function isMcpToolsCall(body: ParsedBody): boolean {

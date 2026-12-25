@@ -148,6 +148,20 @@ describe("RC3 remaining review findings",()=>{
     expect(writeOne.verdict).toBe("allowed");expect(writeTwo.verdict).toBe("blocked");expect(writeTwo.reason).toBe("duplicate_write_blocked");
   });
 
+  it("does not apply duplicate-write protection to protocol-defined MCP retrieval methods",async()=>{
+    const store=newStore();
+    const cfg=base({maxSimilarCalls:1000,similarityThreshold:1,mcp:{enabled:true},routes:[{path:"/mcp",method:"POST",maxPerWindow:1000}]});
+    const methods=["resources/list","resources/templates/list","prompts/list","tools/list","resources/read","prompts/get","completion/complete","server/discover"];
+    let id=100;
+    for(const method of methods){
+      const request=(requestId:number)=>({method:"POST",path:"/mcp",query:"",headers:{"content-type":"application/json","x-api-key":"test-key"},remoteAddress:"127.0.0.1",body:Buffer.from(JSON.stringify({jsonrpc:"2.0",id:requestId,method,params:{uri:"file:///project/README.md",name:"project_prompt",argument:"value"}}))});
+      const first=await evaluateRequest(request(id++),cfg,store);
+      const repeated=await evaluateRequest(request(id++),cfg,store);
+      expect(first.verdict,method).toBe("allowed");
+      expect(repeated.verdict,method).toBe("allowed");
+    }
+  });
+
   it("keeps route rate limits, budget limits and validation active for read-only MCP tools",async()=>{
     const request=(id:number,message:string)=>({method:"POST",path:"/mcp",query:"",headers:{"content-type":"application/json","x-api-key":"test-key"},remoteAddress:"127.0.0.1",body:Buffer.from(JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:"safe_echo",arguments:{message}}}))});
     const rateStore=newStore();

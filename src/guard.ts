@@ -7,6 +7,7 @@ import {
   computePrincipalId,
   parseBody,
   isMcpLifecycle,
+  isMcpReadOnlyMethod,
   isMcpToolsCall,
   tokenizePayload,
   jaccard,
@@ -169,10 +170,11 @@ export async function evaluateRequest(
   const mcpLifecycle = mcpEnabled && mcpRoute && isMcpLifecycle(body);
   const toolsCall = mcpEnabled && mcpRoute && isMcpToolsCall(body);
   const readOnlyToolCall = toolsCall && isReadOnlyMcpToolCall(body, config.mcp?.readOnlyTools);
+  const readOnlyMcpMethod = mcpEnabled && mcpRoute && isMcpReadOnlyMethod(body);
 
   // MCP tools are writes by default. Only an operator-configured exact tool-name allowlist
   // may opt a tools/call out of duplicate-write protection.
-  const isMutating = toolsCall ? !readOnlyToolCall : MUTATING_METHODS.has(req.method.toUpperCase());
+  const isMutating = toolsCall ? !readOnlyToolCall : readOnlyMcpMethod ? false : MUTATING_METHODS.has(req.method.toUpperCase());
   const tokens = tokenizePayload(body, req.query);
   const idemKey = headerValue(req.headers, "idempotency-key")?.trim() || undefined;
   const payloadHash = isMutating ? hashWriteRequest(body, req.method, req.fingerprintPath ?? canonicalPath, req.query) : "";

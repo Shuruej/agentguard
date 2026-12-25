@@ -5,7 +5,7 @@ All notable AgentGuard changes are recorded here. This project is currently in r
 ## 1.0.0-rc.3 - unreleased
 
 - Preserved path casing on upstream forwarding while keeping case-insensitive canonical policy matching.
-- Added an exact-name `mcp.readOnlyTools` allowlist so side-effect-free MCP tools avoid duplicate-write false positives; unlisted tools remain protected as writes.
+- Classified MCP retrieval/discovery methods as reads and added an exact-name `mcp.readOnlyTools` allowlist for side-effect-free `tools/call` operations; unlisted tools remain protected as writes.
 - Added exact-origin webhook allowlisting, public-DNS validation with pinned addresses, redirect rejection and a 64 KiB response cap. The IPv6 benchmarking range is rejected as non-globally-reachable.
 - Added Server-Sent Events streaming regression coverage and a runnable Streamable HTTP MCP server example.
 - Moved historical QA snapshots into `docs/reports/` with an index.
