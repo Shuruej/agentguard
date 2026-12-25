@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { spawn } from "node:child_process";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -369,6 +369,47 @@ describe("middleware & end-to-end reverse proxy", () => {
     } finally { await proxy.close(); }
   });
 
+  it("aborts an incomplete MCP SSE response on upstream idle timeout and keeps the write uncertain", async () => {
+    let upstreamClosed = false;
+    const upstream = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache" });
+      res.flushHeaders();
+      res.write("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[]}}\n\n");
+      res.on("close", () => { upstreamClosed = true; });
+    });
+    servers.push(upstream);
+    const upstreamPort = await listen(upstream);
+    const store = createSqliteStore(":memory:");
+    const proxy = createProxyServer(baseConfig({
+      targetUrl: "http://127.0.0.1:" + upstreamPort,
+      upstreamTimeoutMs: 1500,
+      routes: [{ path: "/mcp", method: "POST", maxPerWindow: 100, upstreamTimeoutMs: 250 }]
+    }), store);
+    const address = await proxy.listen();
+    const payload = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "slow_tool", arguments: {} } }));
+    try {
+      const result = await new Promise<{ status: number; aborted: boolean }>((resolve, reject) => {
+        const req = httpRequest({ hostname: "127.0.0.1", port: address.port, path: "/mcp", method: "POST", headers: { "content-type": "application/json", "content-length": String(payload.length), "x-api-key": VERIFIED_KEY } }, (res) => {
+          let settled = false;
+          res.on("data", () => {});
+          res.on("aborted", () => { if (!settled) { settled = true; resolve({ status: res.statusCode ?? 0, aborted: true }); } });
+          res.on("end", () => { if (!settled) { settled = true; resolve({ status: res.statusCode ?? 0, aborted: false }); } });
+          res.on("error", () => { if (!settled) { settled = true; resolve({ status: res.statusCode ?? 0, aborted: true }); } });
+        });
+        req.on("error", (error) => reject(error));
+        req.end(payload);
+      });
+      expect(result.status).toBe(200);
+      expect(result.aborted).toBe(true);
+      expect(upstreamClosed).toBe(true);
+      const unresolved = store.getUnresolvedWrites(10);
+      expect(unresolved).toHaveLength(1);
+      expect(unresolved[0]?.state).toBe("uncertain");
+    } finally {
+      await proxy.close();
+      store.close();
+    }
+  });
   it("works with Express 5 body parsers while preserving the exact original bytes", async () => {
     let captured: Record<string, unknown> = {};
     const webhook = createServer((req, res) => { const chunks: Buffer[] = []; req.on("data", (c: Buffer) => chunks.push(c)); req.on("end", () => { captured = JSON.parse(Buffer.concat(chunks).toString("utf8")); res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ allow: true })); }); });
@@ -592,7 +633,11 @@ describe("deep QA regression fixes", () => {
     const raw = { ...baseConfig({ listenPort: 8080 }), routes: [{ path: "/bad-timeout", method: "POST", validation: { action: "webhook", webhookUrl: "http://127.0.0.1:4000/v", timeoutMs: Infinity } }] };
     expect(() => validateConfig(raw)).toThrow(/timeoutMs must be a positive number/);
   });
-  it("rejects non-http webhook URL protocols in config", () => {
+  it("validates and preserves a route-specific upstream timeout", () => {
+    const raw = { ...baseConfig({ listenPort: 8080 }), routes: [{ path: "/slow-mcp", method: "POST", upstreamTimeoutMs: 240000 }] };
+    expect(validateConfig(raw).routes?.[0]?.upstreamTimeoutMs).toBe(240000);
+    expect(() => validateConfig({ ...raw, routes: [{ path: "/slow-mcp", method: "POST", upstreamTimeoutMs: 3600001 }] })).toThrow(/upstreamTimeoutMs must be an integer between 1 and 3600000/);
+  });  it("rejects non-http webhook URL protocols in config", () => {
     const raw = { ...baseConfig({ listenPort: 8080 }), routes: [{ path: "/bad-protocol", method: "POST", validation: { action: "webhook", webhookUrl: "file:///etc/passwd" } }] };
     expect(() => validateConfig(raw)).toThrow(/must use http/);
   });

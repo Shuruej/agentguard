@@ -48,8 +48,14 @@ All supported settings are edited in `agentguard.config.json`. Unknown keys and 
 | `writeDedupWindowSec` | `60` | Window for committed/released write deduplication records. Pending and uncertain writes remain protected beyond this window. |
 
 A route may set `releaseWriteOn4xx: true` only when the upstream API contract guarantees that every 4xx response occurs before any side effect. Otherwise, non-2xx outcomes remain `uncertain` and must be reconciled before retrying.
+- upstreamTimeoutMs: optional integer from 1 to 3,600,000 milliseconds. Overrides the global upstream idle timeout for this route; use a larger value for long-running LLM/MCP calls.
 
 ### Route-level overrides
+
+Each route may also set upstreamTimeoutMs to an integer from 1 to 3,600,000 milliseconds. This overrides the global upstreamTimeoutMs for that route. It is an upstream socket-inactivity timeout, not a total execution deadline. Use a larger value for long-running LLM generation or MCP tools that may remain silent while working.
+
+If an upstream stream times out or fails after response headers have been sent, AgentGuard aborts the downstream connection. It does not send a clean end-of-stream that could make a truncated SSE/MCP response appear successful. Any associated write remains uncertain and must be reconciled before retrying.
+
 
 Each entry in `routes` supports:
 
@@ -61,6 +67,7 @@ Each entry in `routes` supports:
 - `readOnly`: optional boolean, default `false`. For ordinary non-MCP HTTP routes only, explicitly declares that this exact route/method is side-effect-free so duplicate-write reservations are skipped. It never overrides MCP method or `tools/call` protection. Use narrow route rules; do not mark a wildcard containing write endpoints as read-only. Route rate limits, daily budgets and validation still apply. Semantic-loop detection follows the normal read-route default and can be changed with `semanticLoopDetection`.
 - `semanticLoopDetection`: optional boolean override. Defaults to enabled for non-mutating methods and disabled for `POST`, `PUT`, `PATCH`, `DELETE`, and MCP tool calls. Set `true` on a mutating route only when similar payloads genuinely indicate a loop in that workload.
 - `releaseWriteOn4xx`: optional boolean, default `false`. Set `true` only when the upstream API guarantees that every `4xx` response occurs before any side effect. Otherwise, non-`2xx` write outcomes remain `uncertain` and block retries until reconciled.
+- upstreamTimeoutMs: optional integer from 1 to 3,600,000 milliseconds. Overrides the global upstream idle timeout for this route; use a larger value for long-running LLM/MCP calls.
 - `validation`: `{ "action": "block" }` or `{ "action": "webhook", "webhookUrl": "https://...", "timeoutMs": 3000 }`.
 
 Example:

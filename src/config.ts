@@ -20,6 +20,8 @@ export interface RouteConfig {
   semanticLoopDetection?: boolean;
   /** Release a write reservation on upstream 4xx only when this API guarantees no side effect occurred. */
   releaseWriteOn4xx?: boolean;
+  /** Override the upstream idle timeout for this route (useful for long-running LLM/MCP calls). */
+  upstreamTimeoutMs?: number;
   validation?: ValidationConfig;
 }
 
@@ -177,7 +179,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
           errors.push(`routes[${i}] must be an object`);
           return;
         }
-        rejectUnknownKeys(rt, ["path","method","maxPerWindow","windowSec","costPerCallUsd","readOnly","semanticLoopDetection","releaseWriteOn4xx","validation"], `routes[${i}].`, errors);
+        rejectUnknownKeys(rt, ["path","method","maxPerWindow","windowSec","costPerCallUsd","readOnly","semanticLoopDetection","releaseWriteOn4xx","upstreamTimeoutMs","validation"], `routes[${i}].`, errors);
         let canonicalRoutePath = "";
         if (typeof rt.path === "string") {
           try { canonicalRoutePath = canonicalizePath(rt.path); }
@@ -198,6 +200,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
         if (rt.readOnly !== undefined && typeof rt.readOnly !== "boolean") errors.push("routes[" + i + "].readOnly must be a boolean");
         if (rt.semanticLoopDetection !== undefined && typeof rt.semanticLoopDetection !== "boolean") errors.push("routes[" + i + "].semanticLoopDetection must be a boolean");
         if (rt.releaseWriteOn4xx !== undefined && typeof rt.releaseWriteOn4xx !== "boolean") errors.push("routes[" + i + "].releaseWriteOn4xx must be a boolean");
+        if (rt.upstreamTimeoutMs !== undefined && (typeof rt.upstreamTimeoutMs !== "number" || !Number.isInteger(rt.upstreamTimeoutMs) || rt.upstreamTimeoutMs < 1 || rt.upstreamTimeoutMs > 3600000)) errors.push("routes[" + i + "].upstreamTimeoutMs must be an integer between 1 and 3600000");
         for (const k of ["maxPerWindow", "windowSec", "costPerCallUsd"] as const) {
           const v = rt[k];
           if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0 || (k === "costPerCallUsd" && v > Number.MAX_SAFE_INTEGER / 1_000_000) || (k !== "costPerCallUsd" && (!Number.isInteger(v) || v < 1))) ) {
@@ -242,6 +245,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
           readOnly: rt.readOnly === true,
           semanticLoopDetection: typeof rt.semanticLoopDetection === "boolean" ? rt.semanticLoopDetection : undefined,
           releaseWriteOn4xx: rt.releaseWriteOn4xx === true,
+          upstreamTimeoutMs: typeof rt.upstreamTimeoutMs === "number" ? rt.upstreamTimeoutMs : undefined,
           validation
         });
       });

@@ -44,6 +44,7 @@ export interface GuardDecision {
   detail?: string;
   writeReservationId?: number;
   releaseWriteOn4xx?: boolean;
+  upstreamTimeoutMs?: number;
 }
 
 export interface AgentGuard {
@@ -333,7 +334,7 @@ export async function evaluateRequest(
     applyState();
     return {
       verdict: "would_block", identity, agentId, reason: violation.reason,
-      spendUsd: cost, routeKey, detail: violation.detail
+      spendUsd: cost, routeKey, detail: violation.detail, upstreamTimeoutMs: route?.upstreamTimeoutMs
     };
   }
 
@@ -343,7 +344,7 @@ export async function evaluateRequest(
   });
   applyState();
 
-  return { verdict: "allowed", identity, agentId, reason: "allowed", spendUsd: cost, routeKey, writeReservationId: reservation?.writeId, releaseWriteOn4xx: route?.releaseWriteOn4xx === true };
+  return { verdict: "allowed", identity, agentId, reason: "allowed", spendUsd: cost, routeKey, writeReservationId: reservation?.writeId, releaseWriteOn4xx: route?.releaseWriteOn4xx === true, upstreamTimeoutMs: route?.upstreamTimeoutMs };
 }
 
 export function writeDecision(res: any, decision: GuardDecision): void {

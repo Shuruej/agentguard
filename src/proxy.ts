@@ -126,6 +126,7 @@ function forward(
   forwardingPath: string,
   query: string,
   releaseWriteOn4xx: boolean,
+  routeTimeoutMs: number | undefined,
   activeUpstreams: Set<http.ClientRequest>
 ): Promise<WriteOutcome> {
   return new Promise((resolve) => {
@@ -152,7 +153,7 @@ function forward(
       method: req.method,
       path,
       headers,
-      timeout: config.upstreamTimeoutMs ?? 30000
+      timeout: routeTimeoutMs ?? config.upstreamTimeoutMs ?? 30000
     };
 
     const upstream = mod.request(options, (upRes) => {
@@ -168,9 +169,9 @@ function forward(
         finish(outcome);
         return;
       }
-      upRes.on("error", () => { if (!res.destroyed) res.end(); finish("uncertain"); });
-      upRes.on("aborted", () => finish("uncertain"));
-      upRes.on("close", () => { if (!upRes.complete) finish("uncertain"); });
+      upRes.on("error", () => { if (!res.destroyed) res.destroy(); finish("uncertain"); });
+      upRes.on("aborted", () => { if (!res.destroyed) res.destroy(); finish("uncertain"); });
+      upRes.on("close", () => { if (!upRes.complete) { if (!res.destroyed) res.destroy(); finish("uncertain"); } });
       upRes.on("end", () => finish(outcome));
       upRes.pipe(res);
     });
@@ -190,7 +191,9 @@ function forward(
         res.setHeader("content-type", "application/json; charset=utf-8");
         res.end(JSON.stringify({ error: "upstream_error", message: err.message }));
       } else if (!res.destroyed) {
-        res.end();
+        // Headers are already committed: ending cleanly would make a truncated SSE/MCP
+        // response look successful. Destroy the downstream socket so clients detect failure.
+        res.destroy();
       }
       finish("uncertain");
     });
@@ -311,7 +314,7 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
 
       res.setHeader("x-agentguard-verdict", decision.verdict);
       res.setHeader("x-agentguard-reason", decision.reason);
-      const outcome = await forward(req, res, target, body, config, canonicalPath, forwardingPath, query, decision.releaseWriteOn4xx === true, activeUpstreams);
+      const outcome = await forward(req, res, target, body, config, canonicalPath, forwardingPath, query, decision.releaseWriteOn4xx === true, decision.upstreamTimeoutMs, activeUpstreams);
       if (decision.writeReservationId !== undefined) store.completeWrite(decision.writeReservationId, outcome);
     } finally {
       bodyResult.release();

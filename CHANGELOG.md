@@ -4,6 +4,8 @@ All notable AgentGuard changes are recorded here. This project is currently in r
 
 ## 1.0.0-rc.3 - unreleased
 
+- Abort downstream responses when upstream streams fail or time out after headers are sent, preserving uncertain write outcomes; added per-route upstream idle-timeout overrides for long-running MCP/LLM calls.
+
 - Preserved trailing slashes in upstream paths and exempted MCP `DELETE` session teardown requests carrying `Mcp-Session-Id` from duplicate-write reservations; ordinary `DELETE` requests remain protected.
 
 - Preserved path casing on upstream forwarding while keeping case-insensitive canonical policy matching.
