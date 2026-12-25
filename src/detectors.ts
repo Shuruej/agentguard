@@ -56,7 +56,9 @@ function normalizePath(rawPath: string, lowercase: boolean): string {
     segments.push(lowercase ? segment.toLowerCase() : segment);
   }
   // encodeURI escapes decoded segment content while preserving legal path delimiters.
-  try { return encodeURI("/" + segments.join("/")); }
+  const normalized = "/" + segments.join("/");
+  const preserveTrailingSlash = !lowercase && rawPath.length > 1 && rawPath.endsWith("/") && segments.length > 0;
+  try { return encodeURI(normalized + (preserveTrailingSlash ? "/" : "")); }
   catch { throw new InvalidPathError("Path cannot be safely encoded for upstream forwarding."); }
 }
 

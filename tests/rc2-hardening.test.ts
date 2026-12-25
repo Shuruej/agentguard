@@ -89,7 +89,7 @@ describe("AgentGuard RC2 P0/P1 hardening",()=>{
     const {proxy,port}=await proxyFor(targetPort,[{path:"/api/safe/item",method:"POST"}]);
     try{
       const result=await request(port,"/API//SAFE/./ITEM/",{ok:true});
-      expect(result.status).toBe(200);expect(seen).toBe("/API/SAFE/ITEM");
+      expect(result.status).toBe(200);expect(seen).toBe("/API/SAFE/ITEM/");
     }finally{await proxy.close();}
   });
 

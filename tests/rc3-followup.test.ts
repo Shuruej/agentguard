@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,6 +61,9 @@ describe("RC3 remaining review findings",()=>{
     expect(canonicalizePath("/API/Customers/ABC123")).toBe("/api/customers/abc123");
     expect(normalizePathForForwarding("/API/Customers/ABC123")).toBe("/API/Customers/ABC123");
     expect(normalizePathForForwarding("/Files/A%20B")).toBe("/Files/A%20B");
+    expect(normalizePathForForwarding("/api/items/")).toBe("/api/items/");
+    expect(normalizePathForForwarding("/api/items")).toBe("/api/items");
+    expect(normalizePathForForwarding("/")).toBe("/");
     expect(canonicalizePath("/files/100%25done")).toBe("/files/100%25done");
     expect(canonicalizePath("/files/%2520")).toBe("/files/%2520");
     expect(canonicalizePath("/files/A%20B")).toBe("/files/a%20b");
