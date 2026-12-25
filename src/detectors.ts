@@ -87,6 +87,14 @@ export function extractApiKey(headers: Record<string, string | string[] | undefi
   return null;
 }
 
+export function hasConflictingApiCredentials(headers: Record<string, string | string[] | undefined>): boolean {
+  const xApiKey = headerValue(headers, "x-api-key")?.trim();
+  const authorization = headerValue(headers, "authorization");
+  const match = authorization ? /^(?:Bearer|ApiKey)\s+(.+)$/i.exec(authorization) : null;
+  const authorizationKey = match?.[1].trim();
+  return Boolean(xApiKey && authorizationKey && xApiKey !== authorizationKey);
+}
+
 export function classifyIdentity(
   headers: Record<string, string | string[] | undefined>,
   config: { verifiedKeys?: string[] }
@@ -141,7 +149,8 @@ export function parseBody(buf: Buffer | null, contentType?: string): ParsedBody 
   const looksJson = ct.includes("json") || firstNonWhitespace === 0x7b || firstNonWhitespace === 0x5b;
   if (looksJson) {
     try {
-      const json = JSON.parse(buf.toString("utf8"));
+      const jsonBytes = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf ? buf.subarray(3) : buf;
+      const json = JSON.parse(jsonBytes.toString("utf8"));
       return { raw: buf, json, isJson: true };
     } catch {
       return { raw: buf, json: null, isJson: false };

@@ -7,6 +7,10 @@ import { evaluateRequest, handleInspectionRequest, writeDecision, PayloadTooLarg
 import { canonicalizePath, InvalidPathError } from "./detectors.js";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
+const MAX_BUFFERED_BODY_BYTES = 64 * 1024 * 1024;
+const MAX_CONCURRENT_BODY_READS = 32;
+let activeBodyReads = 0;
+let bufferedBodyBytes = 0;
 const PRUNE_INTERVAL_MS = 60_000;
 const PRUNE_AGE_MS = 24 * 60 * 60 * 1000;
 type WriteOutcome = "committed" | "released" | "uncertain";
@@ -56,21 +60,46 @@ function filterResponseHeaders(headers: http.IncomingHttpHeaders): Record<string
   return out;
 }
 
-function readBody(req: http.IncomingMessage): Promise<Buffer> {
+class BodyCapacityError extends Error { constructor(){ super("AgentGuard is at its concurrent request-body buffer limit."); this.name="BodyCapacityError"; } }
+
+function readBody(req: http.IncomingMessage): Promise<{ body: Buffer; release: () => void }> {
   return new Promise((resolve, reject) => {
+    if (activeBodyReads >= MAX_CONCURRENT_BODY_READS) { req.resume(); reject(new BodyCapacityError()); return; }
+    activeBodyReads++;
     const chunks: Buffer[] = [];
     let total = 0;
+    let settled = false;
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      activeBodyReads = Math.max(0, activeBodyReads - 1);
+      bufferedBodyBytes = Math.max(0, bufferedBodyBytes - total);
+    };
+    const fail = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      release();
+      reject(error);
+      req.resume();
+    };
     req.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
-        reject(new PayloadTooLargeError());
-        req.resume();
-        return;
-      }
+      if (settled) return;
+      if (total + chunk.length > MAX_BODY_BYTES) { fail(new PayloadTooLargeError()); return; }
+      if (bufferedBodyBytes + chunk.length > MAX_BUFFERED_BODY_BYTES) { fail(new BodyCapacityError()); return; }
       chunks.push(chunk);
+      total += chunk.length;
+      bufferedBodyBytes += chunk.length;
     });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      const body = Buffer.concat(chunks, total);
+      chunks.length = 0;
+      resolve({ body, release });
+    });
+    req.on("error", (error) => fail(error));
+    req.on("aborted", () => fail(new Error("Client aborted request body.")));
   });
 }
 
@@ -146,6 +175,13 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
   const server = http.createServer((req, res) => {
     void handleRequest(req, res).catch((err: unknown) => {
       if (!res.headersSent) {
+        if (err instanceof BodyCapacityError) {
+          res.statusCode = 503;
+          res.setHeader("retry-after", "1");
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: "too_many_in_flight_bodies", message: err.message }));
+          return;
+        }
         if (err instanceof PayloadTooLargeError) {
           res.statusCode = 413;
           res.setHeader("content-type", "application/json; charset=utf-8");
@@ -174,29 +210,43 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
     const rawPath = queryIndex >= 0 ? rawTarget.slice(0, queryIndex) : rawTarget;
     const query = queryIndex >= 0 ? rawTarget.slice(queryIndex) : "";
     const canonicalPath = canonicalizePath(rawPath);
-    const body = await readBody(req);
-    const decision = await evaluateRequest(
-      {
-        method: req.method ?? "GET",
-        path: canonicalPath,
-        query,
-        headers: req.headers,
-        body,
-        remoteAddress: req.socket.remoteAddress
-      },
-      config,
-      store
-    );
-
-    if (decision.verdict === "blocked") {
-      writeDecision(res, decision);
+    const isMcpPath = config.mcp?.enabled !== false && /(?:^|\/)mcp(?:\/|$)/i.test(canonicalPath);
+    const contentEncoding = String(req.headers["content-encoding"] ?? "identity").trim().toLowerCase();
+    if (isMcpPath && contentEncoding !== "identity") {
+      req.resume();
+      res.statusCode = 415;
+      res.setHeader("content-type", "application/json; charset=utf-8");
+      res.end(JSON.stringify({ error: "unsupported_content_encoding", message: "MCP requests must use identity content encoding." }));
       return;
     }
+    const bodyResult = await readBody(req);
+    try {
+      const body = bodyResult.body;
+      const decision = await evaluateRequest(
+        {
+          method: req.method ?? "GET",
+          path: canonicalPath,
+          query,
+          headers: req.headers,
+          body,
+          remoteAddress: req.socket.remoteAddress
+        },
+        config,
+        store
+      );
 
-    res.setHeader("x-agentguard-verdict", decision.verdict);
-    res.setHeader("x-agentguard-reason", decision.reason);
-    const outcome = await forward(req, res, target, body, config, canonicalPath, query);
-    if (decision.writeReservationId !== undefined) store.completeWrite(decision.writeReservationId, outcome);
+      if (decision.verdict === "blocked") {
+        writeDecision(res, decision);
+        return;
+      }
+
+      res.setHeader("x-agentguard-verdict", decision.verdict);
+      res.setHeader("x-agentguard-reason", decision.reason);
+      const outcome = await forward(req, res, target, body, config, canonicalPath, query);
+      if (decision.writeReservationId !== undefined) store.completeWrite(decision.writeReservationId, outcome);
+    } finally {
+      bodyResult.release();
+    }
   }
 
   const pruneTimer = setInterval(() => {

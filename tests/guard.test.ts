@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+﻿import { describe, it, expect, afterEach } from "vitest";
 import { spawn } from "node:child_process";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -260,7 +260,7 @@ describe("observe mode & validation webhooks", () => {
 
     const d = await evaluateRequest(
       makeReq("POST", "/api/publish", {
-        headers: { "x-api-key": VERIFIED_KEY, authorization: "Bearer super-secret", "content-type": "application/json" },
+        headers: { "x-api-key": VERIFIED_KEY, authorization: "Bearer verified-key-123", "content-type": "application/json" },
         body: { id: 1 }
       }),
       cfg,

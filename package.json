@@ -1,6 +1,6 @@
 {
   "name": "agentguard",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0-rc.3",
   "description": "Open-source execution-safety gateway for AI agent developers: prevent duplicate writes, runaway requests, and uncontrolled API spend.",
   "license": "MIT",
   "type": "module",

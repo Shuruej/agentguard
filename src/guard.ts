@@ -12,7 +12,8 @@ import {
   hashWriteRequest,
   canonicalizePath,
   matchRoute,
-  headerValue
+  headerValue,
+  hasConflictingApiCredentials
 } from "./detectors.js";
 import { runValidation } from "./validators.js";
 
@@ -63,7 +64,9 @@ const INSTRUCTIONS: Record<string, string> = {
   idempotency_key_conflict:
     "This Idempotency-Key was already used with a different payload. Use a new key for a genuinely different operation.",
   validation_rejected:
-    "This action requires explicit validation and was rejected. Do not retry automatically; adjust the request or ask a human to approve it."
+    "This action requires explicit validation and was rejected. Do not retry automatically; adjust the request or ask a human to approve it.",
+  conflicting_auth_headers: "Conflicting API credentials were supplied. Remove the ambiguous credential header and retry once.",
+  mcp_invalid_json: "The MCP request body is not valid UTF-8 JSON. Send one valid JSON-RPC request at a time."
 };
 
 const MESSAGES: Record<string, string> = {
@@ -73,7 +76,9 @@ const MESSAGES: Record<string, string> = {
   duplicate_write_blocked: "Duplicate write blocked: an identical payload is pending, committed, or uncertain in the dedup window.",
   idempotency_key_conflict: "Idempotency-Key conflict: this key was already used with a different payload.",
   default_policy_denied: "No route policy matched and defaultPolicy is deny.",
-  validation_rejected: "Request rejected by validation hook."
+  validation_rejected: "Request rejected by validation hook.",
+  conflicting_auth_headers: "Conflicting API credentials were supplied. Send one credential or the same credential in both headers.",
+  mcp_invalid_json: "MCP endpoints accept UTF-8 JSON request bodies only."
 };
 
 interface Violation {
@@ -139,7 +144,7 @@ export async function evaluateRequest(
     : `${req.method.toUpperCase()}:${canonicalPath}`;
 
   const mcpEnabled = config.mcp?.enabled !== false;
-  const mcpRoute = canonicalPath === "/mcp" || canonicalPath.startsWith("/mcp/");
+  const mcpRoute = /(?:^|\/)mcp(?:\/|$)/i.test(canonicalPath);
   const mcpLifecycle = mcpEnabled && isMcpLifecycle(body);
   const toolsCall = mcpEnabled && isMcpToolsCall(body);
 
@@ -151,7 +156,11 @@ export async function evaluateRequest(
   const day = utcDay(now);
 
   let violation: Violation | null = null;
-  if (mcpEnabled && mcpRoute && Array.isArray(body.json)) {
+  if (hasConflictingApiCredentials(req.headers)) {
+    violation = { reason: "conflicting_auth_headers", status: 400 };
+  } else if (mcpEnabled && mcpRoute && req.method.toUpperCase() === "POST" && req.body && req.body.length > 0 && !body.isJson) {
+    violation = { reason: "mcp_invalid_json", status: 400 };
+  } else if (mcpEnabled && mcpRoute && Array.isArray(body.json)) {
     violation = { reason: "mcp_batch_not_supported", status: 400 };
   } else if (!route && config.defaultPolicy === "deny") {
     violation = { reason: "default_policy_denied", status: 403, detail: `No route policy matched ${canonicalPath}` };
@@ -274,7 +283,7 @@ export async function evaluateRequest(
   };
 
   if (violation) {
-    if (config.mode === "enforce" || violation.reason === "mcp_batch_not_supported") {
+    if (config.mode === "enforce" || ["mcp_batch_not_supported", "mcp_invalid_json", "conflicting_auth_headers"].includes(violation.reason)) {
       if (reservation) store.rollbackRequest(reservation, principalId, day, cost);
       else if (reservedSpend) store.refundSpend(principalId, day, cost);
       store.recordEvent({
@@ -346,7 +355,7 @@ export async function handleInspectionRequest(
   }
 
   if (pathname === "/__agentguard/health") {
-    json(200, { ok: true, name: "agentguard", version: "1.0.0-rc.2", mode: config.mode, uptimeSec: Math.round(process.uptime()) });
+    json(200, { ok: true, name: "agentguard", version: "1.0.0-rc.3", mode: config.mode, uptimeSec: Math.round(process.uptime()) });
     return true;
   }
   if (pathname === "/__agentguard/stats") {
@@ -415,6 +424,16 @@ export function createAgentGuard(config: AgentGuardConfig, store: Store): AgentG
     catch (error) { res.statusCode = 400; res.setHeader("content-type", "application/json; charset=utf-8"); res.end(JSON.stringify({ error: "invalid_path", message: (error as Error).message })); return; }
     const url = new URL(req.url ?? "/", "http://localhost");
     if (await handleInspection(req, res)) return;
+
+    const isMcpPath = config.mcp?.enabled !== false && /(?:^|\/)mcp(?:\/|$)/i.test(canonicalPath);
+    const contentEncoding = String(req.headers?.["content-encoding"] ?? "identity").trim().toLowerCase();
+    if (isMcpPath && contentEncoding !== "identity") {
+      req.resume?.();
+      res.statusCode = 415;
+      res.setHeader("content-type", "application/json; charset=utf-8");
+      res.end(JSON.stringify({ error: "unsupported_content_encoding", message: "MCP requests must use identity content encoding." }));
+      return;
+    }
 
     let body: Buffer | null;
     try { body = await bodyFromMiddleware(req); } catch (err) {

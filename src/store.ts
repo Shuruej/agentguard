@@ -69,8 +69,8 @@ export function createSqliteStore(dbPath:string):Store {
  const get=q("SELECT spend_micro,spend_usd FROM daily_spend WHERE agent_id=? AND day=?");
  const addMicro=q("INSERT INTO daily_spend(agent_id,day,spend_usd,spend_micro) VALUES(?,?,?,?) ON CONFLICT(agent_id,day) DO UPDATE SET spend_micro=daily_spend.spend_micro+excluded.spend_micro,spend_usd=(daily_spend.spend_micro+excluded.spend_micro)/1000000.0");
  const rateCount=q("SELECT COUNT(*) c FROM rate_hits WHERE agent_id=? AND route_key=? AND ts>=?");
- const activeWrite=q("SELECT id,state FROM write_cache WHERE agent_id=? AND route_key=? AND payload_hash=? AND ts>=? AND state IN ('pending','committed','uncertain') LIMIT 1");
- const keyWrite=q("SELECT id,state,payload_hash FROM write_cache WHERE agent_id=? AND route_key=? AND idempotency_key=? AND ts>=? AND state IN ('pending','committed','uncertain','released') ORDER BY id DESC LIMIT 1");
+ const activeWrite=q("SELECT id,state FROM write_cache WHERE agent_id=? AND route_key=? AND payload_hash=? AND state IN ('pending','committed','uncertain') AND (state IN ('pending','uncertain') OR ts>=?) LIMIT 1");
+ const keyWrite=q("SELECT id,state,payload_hash FROM write_cache WHERE agent_id=? AND route_key=? AND idempotency_key=? AND state IN ('pending','committed','uncertain','released') AND (state IN ('pending','uncertain') OR ts>=?) ORDER BY id DESC LIMIT 1");
  const loopAdd=q("INSERT INTO loop_events(agent_id,route_key,tokens,ts) VALUES(?,?,?,?)");
  const loopGet=q("SELECT tokens,ts FROM loop_events WHERE agent_id=? AND route_key=? AND ts>=?");
  const checkWrite=(id:string,key:string,hash:string,since:number,idem?:string)=>{
@@ -107,7 +107,7 @@ export function createSqliteStore(dbPath:string):Store {
  addWrite(id,key,hash,ts,idem){immediate(()=>q("INSERT INTO write_cache(agent_id,route_key,payload_hash,ts,state,idempotency_key) VALUES(?,?,?,?,'committed',?)").run(id,key,hash,ts,idem??null));},
  addLoopEvent(id,key,tokens,ts){immediate(()=>loopAdd.run(id,key,JSON.stringify(tokens),ts));},
  getLoopEvents(id,key,since){return (loopGet.all(id,key,since) as any[]).map(r=>{let tokens:string[]=[];try{const p=JSON.parse(r.tokens);if(Array.isArray(p)&&p.every((x:any)=>typeof x==="string"))tokens=p;}catch{}return {tokens,ts:Number(r.ts)};});},
- prune(before){immediate(()=>{q("DELETE FROM rate_hits WHERE ts<?").run(before);q("DELETE FROM write_cache WHERE ts<?").run(before);q("DELETE FROM loop_events WHERE ts<?").run(before);q("DELETE FROM events WHERE ts<?").run(Date.now()-30*24*60*60*1000);});},
+ prune(before){immediate(()=>{q("DELETE FROM rate_hits WHERE ts<?").run(before);q("DELETE FROM write_cache WHERE ts<? AND state IN ('committed','released')").run(before);q("DELETE FROM loop_events WHERE ts<?").run(before);q("DELETE FROM events WHERE ts<?").run(Date.now()-30*24*60*60*1000);});},
  getStats(){const rows=q("SELECT verdict,COUNT(*) c FROM events GROUP BY verdict").all() as any[];const byReason:Record<string,number>={};for(const r of q("SELECT reason,COUNT(*) c FROM events WHERE verdict!='allowed' GROUP BY reason").all() as any[])byReason[r.reason]=Number(r.c);const spend=Number((q("SELECT COALESCE(SUM(spend_usd),0) s FROM events").get() as any).s);const counts={allowed:0,blocked:0,wouldBlock:0,totalEvents:0};for(const r of rows){const n=Number(r.c);counts.totalEvents+=n;if(r.verdict==="allowed")counts.allowed=n;else if(r.verdict==="blocked")counts.blocked=n;else if(r.verdict==="would_block")counts.wouldBlock=n;}return {...counts,byReason,totalSpendUsd:spend};},
  getEvents(limit){return (q("SELECT id,ts,agent_id,identity,method,path,route_key,verdict,reason,spend_usd,detail FROM events ORDER BY id DESC LIMIT ?").all(limit) as any[]).map(r=>({id:Number(r.id),ts:Number(r.ts),agentId:r.agent_id,identity:r.identity,method:r.method,path:r.path,routeKey:r.route_key,verdict:r.verdict,reason:r.reason,spendUsd:Number(r.spend_usd),detail:r.detail??undefined}));},
  close(){db.close();}
