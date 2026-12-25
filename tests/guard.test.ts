@@ -324,12 +324,12 @@ describe("middleware & end-to-end reverse proxy", () => {
     const targetPort = await listen(target);
     const store = newStore();
     const proxy = createProxyServer(
-      baseConfig({ targetUrl: `http://127.0.0.1:${targetPort}`, routes: [{ path: "/api/write", method: "POST", maxPerWindow: 1000 }] }),
+      baseConfig({ targetUrl: `http://127.0.0.1:${targetPort}`, inspectionToken: "test-inspection-token", routes: [{ path: "/api/write", method: "POST", maxPerWindow: 1000 }] }),
       store
     );
     const { port } = await proxy.listen();
     try {
-      expect((await fetch(`http://127.0.0.1:${port}/__agentguard/health`)).status).toBe(200);
+      expect((await fetch(`http://127.0.0.1:${port}/__agentguard/health`, { headers: { "x-agentguard-token": "test-inspection-token" } })).status).toBe(200);
       expect((await fetch(`http://127.0.0.1:${port}/api/write`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": VERIFIED_KEY }, body: JSON.stringify({ a: 1 }) })).status).toBe(200);
       expect((await fetch(`http://127.0.0.1:${port}/api/write`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": VERIFIED_KEY }, body: JSON.stringify({ a: 1 }) })).status).toBe(409);
     } finally {
@@ -379,7 +379,7 @@ describe("AgentGuard hardening regressions", () => {
     const target = createServer((req, res) => { req.resume(); res.end("unexpected"); });
     servers.push(target);
     const targetPort = await listen(target);
-    const proxy = createProxyServer(baseConfig({ targetUrl: `http://127.0.0.1:${targetPort}` }), newStore());
+    const proxy = createProxyServer(baseConfig({ targetUrl: `http://127.0.0.1:${targetPort}`, inspectionToken: "test-inspection-token" }), newStore());
     const { port } = await proxy.listen();
     try {
       const response = await fetch(`http://127.0.0.1:${port}/oversized`, {
@@ -401,7 +401,7 @@ describe("AgentGuard hardening regressions", () => {
     });
     servers.push(target);
     const targetPort = await listen(target);
-    const proxy = createProxyServer(baseConfig({ targetUrl: `http://127.0.0.1:${targetPort}` }), newStore());
+    const proxy = createProxyServer(baseConfig({ targetUrl: `http://127.0.0.1:${targetPort}`, inspectionToken: "test-inspection-token" }), newStore());
     const { port } = await proxy.listen();
     try {
       const response = await new Promise<{ headers: Record<string, string | string[] | undefined> }>((resolve, reject) => {
@@ -469,11 +469,11 @@ describe("deep QA regression fixes", () => {
     try { const response = await fetch("http://127.0.0.1:" + address.port + "/response-headers"); expect(response.status).toBe(200); expect(response.headers.get("x-private-response")).toBeNull(); await response.text(); } finally { await proxy.close(); }
   });
   it("rejects non-finite webhook timeoutMs in config", () => {
-    const raw = { ...baseConfig(), routes: [{ path: "/bad-timeout", method: "POST", validation: { action: "webhook", webhookUrl: "http://127.0.0.1:4000/v", timeoutMs: Infinity } }] };
+    const raw = { ...baseConfig({ listenPort: 8080 }), routes: [{ path: "/bad-timeout", method: "POST", validation: { action: "webhook", webhookUrl: "http://127.0.0.1:4000/v", timeoutMs: Infinity } }] };
     expect(() => validateConfig(raw)).toThrow(/timeoutMs must be a positive number/);
   });
   it("rejects non-http webhook URL protocols in config", () => {
-    const raw = { ...baseConfig(), routes: [{ path: "/bad-protocol", method: "POST", validation: { action: "webhook", webhookUrl: "file:///etc/passwd" } }] };
+    const raw = { ...baseConfig({ listenPort: 8080 }), routes: [{ path: "/bad-protocol", method: "POST", validation: { action: "webhook", webhookUrl: "file:///etc/passwd" } }] };
     expect(() => validateConfig(raw)).toThrow(/must use http/);
   });
   it("refunds budget, route slot and duplicate-write reservation after webhook rejection", async () => {

@@ -1,0 +1,111 @@
+﻿import { afterEach, describe, expect, it } from "vitest";
+import { createServer, request as httpRequest, type Server } from "node:http";
+import net from "node:net";
+import tls from "node:tls";
+import type { AddressInfo } from "node:net";
+import { createSqliteStore, type Store } from "../src/store.js";
+import { hashPayload, parseBody, tokenizePayload, jaccard, canonicalizePath } from "../src/detectors.js";
+import { validateConfig, defaultConfig, type AgentGuardConfig } from "../src/config.js";
+import { runValidation } from "../src/validators.js";
+import { createProxyServer } from "../src/proxy.js";
+import { handleInspectionRequest } from "../src/guard.js";
+
+const servers: Server[]=[]; const stores: Store[]=[];
+const listen=(s:Server)=>new Promise<number>(resolve=>s.listen(0,"127.0.0.1",()=>resolve((s.address() as AddressInfo).port)));
+const newStore=()=>{const s=createSqliteStore(":memory:");stores.push(s);return s;};
+afterEach(async()=>{for(const s of stores.splice(0)){try{s.close();}catch{}}await Promise.all(servers.splice(0).map(s=>new Promise<void>(resolve=>{if(!s.listening)return resolve();(s as any).closeAllConnections?.();s.close(()=>resolve());})));});
+
+const base=(extra:Partial<AgentGuardConfig>={})=>({mode:"enforce" as const,targetUrl:"http://127.0.0.1:1",listenPort:8080,listenHost:"127.0.0.1",verifiedKeys:["test-key"],defaultPolicy:"allow" as const,routes:[],mcp:{enabled:true},dbPath:":memory:",...extra});
+
+describe("RC3 remaining review findings",()=>{
+  it("preserves large JSON integer precision in write fingerprints",()=>{
+    const a=parseBody(Buffer.from('{"amount":9007199254740992}'),"application/json");
+    const b=parseBody(Buffer.from('{"amount":9007199254740993}'),"application/json");
+    expect(a.json).toEqual(b.json); // JS Number loses the distinction.
+    expect(hashPayload(a)).not.toBe(hashPayload(b));
+  });
+  it("keeps JSON object-key order canonical while preserving tool-call id semantics",()=>{
+    const a=parseBody(Buffer.from('{"b":2,"a":1}'),"application/json");
+    const b=parseBody(Buffer.from('{"a":1,"b":2}'),"application/json");
+    expect(hashPayload(a)).toBe(hashPayload(b));
+    const one=parseBody(Buffer.from('{"amount":1}'),"application/json");
+    const oneDecimal=parseBody(Buffer.from('{"amount":1.0}'),"application/json");
+    const oneExponent=parseBody(Buffer.from('{"amount":10e-1}'),"application/json");
+    expect(hashPayload(one)).toBe(hashPayload(oneDecimal));expect(hashPayload(one)).toBe(hashPayload(oneExponent));
+    const c=parseBody(Buffer.from('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"x","arguments":{"id":1}}}'),"application/json");
+    const d=parseBody(Buffer.from('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"x","arguments":{"id":1}}}'),"application/json");
+    expect(hashPayload(c)).toBe(hashPayload(d));
+    const largeA=parseBody(Buffer.from('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"charge","arguments":{"account":9007199254740992}}}'),"application/json");
+    const largeB=parseBody(Buffer.from('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"charge","arguments":{"account":9007199254740993}}}'),"application/json");
+    expect(hashPayload(largeA)).not.toBe(hashPayload(largeB));
+  });
+  it("tokenizes Arabic, CJK and emoji instead of empty ASCII-only sets",()=>{
+    const arabicText="\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645";
+    const cjkText="\u6771\u4eac\u99c5\u3067\u98df\u4e8b";
+    const emojiText="\u{1F680}\u{1F916}";
+    const arabic=tokenizePayload(parseBody(Buffer.from(JSON.stringify({text:arabicText})),"application/json"));
+    const cjk=tokenizePayload(parseBody(Buffer.from(JSON.stringify({text:cjkText})),"application/json"));
+    const emoji=tokenizePayload(parseBody(Buffer.from(JSON.stringify({text:emojiText})),"application/json"));
+    expect(arabic.length).toBeGreaterThan(1);expect(cjk).toContain("\u6771\u4eac");expect(emoji).toContain("\u{1F680}");
+    const escapedCjk=parseBody(Buffer.from('{"text":"\\u6771\\u4eac\\u99c5\\u3067\\u98df\\u4e8b"}'),"application/json");expect(tokenizePayload(escapedCjk)).toEqual(cjk);
+    expect(jaccard([],[])).toBe(0);expect(jaccard(arabic,tokenizePayload(parseBody(Buffer.from(JSON.stringify({text:arabicText})),"application/json")))).toBe(1);
+  });
+  it("preserves literal percent escapes and rejects double-encoded traversal delimiters",()=>{
+    expect(canonicalizePath("/files/100%25done")).toBe("/files/100%25done");
+    expect(canonicalizePath("/files/%2520")).toBe("/files/%2520");
+    expect(canonicalizePath("/files/A%20B")).toBe("/files/a%20b");
+    expect(()=>canonicalizePath("/files/%252e%252e/secret")).toThrow();
+    expect(()=>canonicalizePath("/files/%252fsecret")).toThrow();
+    expect(()=>canonicalizePath("/files/%25252fsecret")).toThrow();
+  });
+  it("sends form/query/raw body representations to validation webhooks",async()=>{
+    let received:any=null;const hook=createServer((req,res)=>{const chunks:Buffer[]=[];req.on("data",c=>chunks.push(c));req.on("end",()=>{received=JSON.parse(Buffer.concat(chunks).toString());res.setHeader("content-type","application/json");res.end('{"allow":true}');});});servers.push(hook);const port=await listen(hook);const raw="amount=5&memo=hello+world";
+    const result=await runValidation({action:"webhook",webhookUrl:`http://127.0.0.1:${port}/validate`},{routePath:"/pay",method:"POST",path:"/pay",agentId:"agent",identity:"verified_agent",headers:{"content-type":"application/x-www-form-urlencoded"},body:null,bodyText:raw,bodyBase64:Buffer.from(raw).toString("base64"),contentType:"application/x-www-form-urlencoded",query:"?account=acct-1",ts:1});
+    expect(result.allow).toBe(true);expect(received.contentType).toBe("application/x-www-form-urlencoded");expect(received.query).toBe("?account=acct-1");expect(received.bodyText).toBe(raw);expect(Buffer.from(received.bodyBase64,"base64").toString()).toBe(raw);
+  });
+  it("rejects invalid and shadowed route configuration and unsafe public binds",()=>{
+    const b=base();
+    expect(()=>validateConfig({...b,routes:[{path:"/x",method:"TRACE"}]})).toThrow(/allowed HTTP method/);
+    expect(()=>validateConfig({...b,similarityThreshold:0})).toThrow(/similarityThreshold/);
+    expect(()=>validateConfig({...b,agentIdHeader:"x-agentguard-token"})).toThrow(/reserved transport header/);
+    expect(validateConfig({...b,mcp:{enabled:true,paths:["/api/bridge/*"]}}).mcp?.paths).toEqual(["/api/bridge/*"]);
+    expect(()=>validateConfig({...b,mcp:{enabled:true,paths:["/api/bridge*foo"]}})).toThrow(/wildcard/);
+    expect(()=>validateConfig({...b,routes:[{path:"/api/*",method:"POST"},{path:"/api/pay",method:"POST"}]})).toThrow(/shadowed/);
+    expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",maxPerWindow:0}]})).toThrow(/positive integer/);
+    expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",validation:{action:"webhook",webhookUrl:"http://127.0.0.1:4000",timeoutMs:60000}}]})).toThrow(/timeoutMs/);
+    expect(()=>validateConfig({...b,listenHost:"0.0.0.0"})).toThrow(/inspectionToken/);
+    expect(()=>validateConfig({...b,listenHost:"0.0.0.0",inspectionToken:"short"})).toThrow(/32 characters/);
+    expect(()=>validateConfig({...b,listenHost:"0.0.0.0",inspectionToken:"0123456789abcdef0123456789abcdef"})).not.toThrow();
+  });
+  it("denies unmatched routes in generated defaults while preserving library compatibility",()=>{
+    const cfg=validateConfig({...base(),defaultPolicy:"deny"});expect(cfg.defaultPolicy).toBe("deny");expect(defaultConfig().defaultPolicy).toBe("deny");expect(defaultConfig().inspectionToken).toHaveLength(64);expect(defaultConfig().inspectionToken).not.toBe(defaultConfig().inspectionToken);
+    const compatible=validateConfig(base());expect(compatible.defaultPolicy).toBe("allow");
+  });
+  it("does not trust non-loopback peers for inspection endpoints",async()=>{
+    const cfg=base({inspectionToken:"secret-token"});const store=newStore();let status=200;let body="";const res:any={setHeader(){},end(v:string){body=v;}};Object.defineProperty(res,"statusCode",{get:()=>status,set:v=>status=v});
+    const handled=await handleInspectionRequest({url:"/__agentguard/stats",headers:{},socket:{remoteAddress:"10.0.0.8"}},res,cfg,store);expect(handled).toBe(true);expect(status).toBe(401);expect(JSON.parse(body).error).toBe("unauthorized");
+  });
+  it("strips inspection token from middleware requests before application handling",async()=>{
+    const {createAgentGuard}=await import("../src/guard.js");const guard=createAgentGuard(base(),newStore());const req:any={url:"/ordinary",method:"GET",headers:{"x-agentguard-token":"middleware-secret"},rawHeaders:["x-agentguard-token","middleware-secret","accept","*/*"],socket:{remoteAddress:"127.0.0.1"}};const res:any={setHeader(){},end(){}};let downstreamToken:string|undefined;
+    await guard.middleware(req,res,()=>{downstreamToken=req.headers["x-agentguard-token"];});expect(downstreamToken).toBeUndefined();expect(req.rawHeaders).toEqual(["accept","*/*"]);
+  });
+  it("does not treat loopback peer identity as inspection authorization",async()=>{
+    const cfg=base();const store=newStore();let status=200;let body="";const res:any={setHeader(){},end(v:string){body=v;}};Object.defineProperty(res,"statusCode",{get:()=>status,set:v=>status=v});
+    const handled=await handleInspectionRequest({url:"/__agentguard/events",headers:{},socket:{remoteAddress:"127.0.0.1"}},res,cfg,store);expect(handled).toBe(true);expect(status).toBe(401);expect(JSON.parse(body).error).toBe("unauthorized");
+    status=200;body="";const encoded=await handleInspectionRequest({url:"/%5f%5fagentguard/%73tats",headers:{},socket:{remoteAddress:"127.0.0.1"}},res,cfg,store);expect(encoded).toBe(true);expect(status).toBe(401);
+  });
+  it("rejects direct TLS and HTTP/2 prior-knowledge traffic at the documented HTTP/1.1 boundary",async()=>{
+    let upstreamHits=0;const target=createServer((req,res)=>{upstreamHits++;req.resume();res.end("unexpected");});servers.push(target);const port=await listen(target);const proxy=createProxyServer(base({targetUrl:`http://127.0.0.1:${port}`}),newStore());const addr=await proxy.listen();
+    try{
+      const tlsResult=await new Promise<string>(resolve=>{const socket=tls.connect({host:"127.0.0.1",port:addr.port,rejectUnauthorized:false});const timer=setTimeout(()=>{socket.destroy();resolve("timeout");},1500);socket.once("secureConnect",()=>{clearTimeout(timer);socket.destroy();resolve("accepted");});socket.once("error",()=>{clearTimeout(timer);resolve("rejected");});});
+      const h2Result=await new Promise<string>(resolve=>{const socket=net.connect(addr.port,"127.0.0.1");let response="";const timer=setTimeout(()=>{socket.destroy();resolve(response);},1500);socket.once("connect",()=>socket.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"));socket.on("data",chunk=>response+=chunk.toString("latin1"));socket.once("close",()=>{clearTimeout(timer);resolve(response);});socket.once("error",()=>{clearTimeout(timer);resolve(response);});});
+      expect(tlsResult).toBe("rejected");expect(h2Result).toContain("400");expect(upstreamHits).toBe(0);
+    }finally{await proxy.close();}
+  });
+  it("never forwards the AgentGuard inspection token upstream",async()=>{
+    let leaked:string|undefined;const target=createServer((req,res)=>{leaked=req.headers["x-agentguard-token"] as string|undefined;req.resume();res.end("ok");});servers.push(target);const port=await listen(target);const proxy=createProxyServer(base({targetUrl:`http://127.0.0.1:${port}`,inspectionToken:"secret-token"}),newStore());const addr=await proxy.listen();
+    try{const response=await fetch(`http://127.0.0.1:${addr.port}/ordinary`,{headers:{"x-agentguard-token":"secret-token"}});expect(response.status).toBe(200);await response.text();expect(leaked).toBeUndefined();}finally{await proxy.close();}
+  });
+});
+
+

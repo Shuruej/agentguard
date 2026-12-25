@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { canonicalizePath } from "./detectors.js";
 
@@ -31,7 +32,7 @@ export interface AgentGuardConfig {
   similarityThreshold?: number;
   writeDedupWindowSec?: number;
   routes?: RouteConfig[];
-  mcp?: { enabled?: boolean };
+  mcp?: { enabled?: boolean; paths?: string[] };
   inspectionToken?: string;
   dbPath?: string;
   upstreamTimeoutMs?: number;
@@ -41,7 +42,7 @@ export function defaultConfig(): AgentGuardConfig {
   return {
     mode: "enforce",
     targetUrl: "http://127.0.0.1:3000",
-    defaultPolicy: "allow",
+    defaultPolicy: "deny",
     listenPort: 8080,
     listenHost: "127.0.0.1",
     verifiedKeys: ["ag_verified_key_change_me"],
@@ -64,8 +65,8 @@ export function defaultConfig(): AgentGuardConfig {
       { path: "/api/danger", method: "*", validation: { action: "block" } },
       { path: "/mcp", method: "POST", maxPerWindow: 100, windowSec: 60, costPerCallUsd: 0.001 }
     ],
-    mcp: { enabled: true },
-    inspectionToken: "",
+    mcp: { enabled: true, paths: ["/mcp"] },
+    inspectionToken: randomBytes(32).toString("hex"),
     dbPath: "./agentguard.db",
     upstreamTimeoutMs: 30000
   };
@@ -114,22 +115,31 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     }
   };
   checkNumber("listenPort", 1, 65535);
-  checkNumber("dailyBudgetUsd", 0, Number.MAX_SAFE_INTEGER);
+  if (r.listenPort !== undefined && !Number.isInteger(r.listenPort)) errors.push("listenPort must be an integer");
+  checkNumber("dailyBudgetUsd", 0, Number.MAX_SAFE_INTEGER / 1_000_000);
   checkNumber("windowSec", 1, 86400);
+  if (r.windowSec !== undefined && !Number.isInteger(r.windowSec)) errors.push("windowSec must be an integer");
   checkNumber("maxSimilarCalls", 1, 100000);
-  checkNumber("similarityThreshold", 0, 1);
+  if (r.maxSimilarCalls !== undefined && !Number.isInteger(r.maxSimilarCalls)) errors.push("maxSimilarCalls must be an integer");
+  checkNumber("similarityThreshold", Number.EPSILON, 1);
   checkNumber("writeDedupWindowSec", 1, 86400);
+  if (r.writeDedupWindowSec !== undefined && !Number.isInteger(r.writeDedupWindowSec)) errors.push("writeDedupWindowSec must be an integer");
   checkNumber("upstreamTimeoutMs", 1, 3600000);
+  if (r.upstreamTimeoutMs !== undefined && !Number.isInteger(r.upstreamTimeoutMs)) errors.push("upstreamTimeoutMs must be an integer");
 
-  if (r.listenHost !== undefined && typeof r.listenHost !== "string") errors.push("listenHost must be a string");
-  if (r.agentIdHeader !== undefined && typeof r.agentIdHeader !== "string") errors.push("agentIdHeader must be a string");
+  if (r.listenHost !== undefined && (typeof r.listenHost !== "string" || r.listenHost.trim().length === 0)) errors.push("listenHost must be a non-empty string");
+  if (r.agentIdHeader !== undefined && (typeof r.agentIdHeader !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(r.agentIdHeader))) errors.push("agentIdHeader must be a valid HTTP header name");
+  if (typeof r.agentIdHeader === "string" && ["authorization","x-api-key","x-agentguard-token","host","content-length","connection"].includes(r.agentIdHeader.toLowerCase())) errors.push("agentIdHeader cannot use a credential or reserved transport header");
+  const listenHost = typeof r.listenHost === "string" ? r.listenHost.trim().toLowerCase() : "127.0.0.1";
+  const loopbackHost = listenHost === "localhost" || listenHost === "::1" || listenHost === "::ffff:127.0.0.1" || /^127(?:\.\d{1,3}){3}$/.test(listenHost);
+  if (!loopbackHost && !(typeof r.inspectionToken === "string" && r.inspectionToken.length >= 32)) errors.push("inspectionToken must contain at least 32 characters when listenHost is not loopback");
   if (r.dbPath !== undefined && typeof r.dbPath !== "string") errors.push("dbPath must be a string");
   if (r.inspectionToken !== undefined && typeof r.inspectionToken !== "string") errors.push("inspectionToken must be a string");
 
   if (r.verifiedKeys !== undefined) {
-    if (!Array.isArray(r.verifiedKeys) || r.verifiedKeys.some((k) => typeof k !== "string")) {
-      errors.push("verifiedKeys must be an array of strings");
-    }
+    if (!Array.isArray(r.verifiedKeys) || r.verifiedKeys.some((k) => typeof k !== "string" || k.trim().length === 0)) {
+      errors.push("verifiedKeys must be an array of non-empty strings");
+    } else if (new Set(r.verifiedKeys).size !== r.verifiedKeys.length) errors.push("verifiedKeys must not contain duplicates");
   }
 
   const routes: RouteConfig[] = [];
@@ -137,6 +147,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     if (!Array.isArray(r.routes)) {
       errors.push("routes must be an array");
     } else {
+      const seenRoutes: Array<{ method: string; path: string; index: number }> = [];
       r.routes.forEach((rt, i) => {
         if (!isRecord(rt)) {
           errors.push(`routes[${i}] must be an object`);
@@ -151,13 +162,19 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
         if (typeof rt.path !== "string" || rt.path.length === 0) {
           errors.push(`routes[${i}].path must be a non-empty string`);
         }
-        if (rt.method !== undefined && typeof rt.method !== "string") {
-          errors.push(`routes[${i}].method must be a string`);
+        const method = rt.method === undefined ? "*" : typeof rt.method === "string" ? rt.method.toUpperCase() : "INVALID";
+        const allowedMethods = new Set(["*","GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"]);
+        if (!allowedMethods.has(method)) errors.push("routes[" + i + "].method is not an allowed HTTP method");
+        if (typeof rt.path === "string" && rt.path.includes("*") && !rt.path.endsWith("*")) errors.push("routes[" + i + "].path wildcard is only allowed at the end");
+        if (typeof rt.path === "string" && canonicalRoutePath) {
+          const prior = seenRoutes.find(x => (x.method === method || x.method === "*" || method === "*") && (x.path === canonicalRoutePath || (x.path.endsWith("*") && canonicalRoutePath.startsWith(x.path.slice(0,-1))) || (x.path.endsWith("/") && canonicalRoutePath.startsWith(x.path))));
+          if (prior) errors.push("routes[" + i + "] is shadowed or duplicated by routes[" + prior.index + "]");
+          seenRoutes.push({method,path:canonicalRoutePath,index:i});
         }
         for (const k of ["maxPerWindow", "windowSec", "costPerCallUsd"] as const) {
           const v = rt[k];
-          if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0)) {
-            errors.push(`routes[${i}].${k} must be a non-negative number`);
+          if (v !== undefined && (typeof v !== "number" || !Number.isFinite(v) || v < 0 || (k === "costPerCallUsd" && v > Number.MAX_SAFE_INTEGER / 1_000_000) || (k !== "costPerCallUsd" && (!Number.isInteger(v) || v < 1))) ) {
+            errors.push("routes[" + i + "]." + k + " must be a non-negative finite cost or a positive integer limit");
           }
         }
 
@@ -178,8 +195,8 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
               try { const webhook = new URL(vv.webhookUrl); if (webhook.protocol !== "http:" && webhook.protocol !== "https:") errors.push("routes[" + i + "].validation.webhookUrl must use http:// or https://"); }
               catch { errors.push("routes[" + i + "].validation.webhookUrl must be a valid URL"); }
             }
-            if (vv.timeoutMs !== undefined && (typeof vv.timeoutMs !== "number" || !Number.isFinite(vv.timeoutMs) || vv.timeoutMs < 1)) {
-              errors.push(`routes[${i}].validation.timeoutMs must be a positive number`);
+            if (vv.timeoutMs !== undefined && (typeof vv.timeoutMs !== "number" || !Number.isInteger(vv.timeoutMs) || vv.timeoutMs < 1 || vv.timeoutMs > 30000)) {
+              errors.push("routes[" + i + "].validation.timeoutMs must be a positive number (integer between 1 and 30000)");
             }
             validation = {
               action: vv.action === "block" ? "block" : "webhook",
@@ -205,8 +222,21 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     if (!isRecord(r.mcp)) {
       errors.push("mcp must be an object");
     } else {
-      rejectUnknownKeys(r.mcp, ["enabled"], "mcp.", errors);
+      rejectUnknownKeys(r.mcp, ["enabled", "paths"], "mcp.", errors);
       if (r.mcp.enabled !== undefined && typeof r.mcp.enabled !== "boolean") errors.push("mcp.enabled must be a boolean");
+      if (r.mcp.paths !== undefined) {
+        if (!Array.isArray(r.mcp.paths) || r.mcp.paths.some(path => typeof path !== "string" || path.length === 0)) errors.push("mcp.paths must be an array of non-empty path strings");
+        else {
+          const normalized = r.mcp.paths.map(path => {
+            if (path.includes("*") && !path.endsWith("/*")) { errors.push("mcp.paths wildcard must be a final /* segment"); return path; }
+            const wildcard = path.endsWith("/*");
+            const base = wildcard ? path.slice(0,-2) : path;
+            try { return canonicalizePath(base) + (wildcard ? "/*" : ""); }
+            catch { errors.push("mcp.paths contains an invalid absolute URL path"); return path; }
+          });
+          if (new Set(normalized).size !== normalized.length) errors.push("mcp.paths must not contain duplicate paths");
+        }
+      }
     }
   }
 
@@ -215,6 +245,11 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
   }
 
   const mcpEnabled = isRecord(r.mcp) && typeof r.mcp.enabled === "boolean" ? r.mcp.enabled : true;
+  const mcpPaths = isRecord(r.mcp) && Array.isArray(r.mcp.paths) ? r.mcp.paths.filter((path): path is string => typeof path === "string").map(path => {
+    const wildcard = path.endsWith("/*");
+    const base = wildcard ? path.slice(0,-2) : path;
+    try { return canonicalizePath(base) + (wildcard ? "/*" : ""); } catch { return path; }
+  }) : ["/mcp"];
 
   return {
     mode: mode as "observe" | "enforce",
@@ -230,7 +265,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     similarityThreshold: typeof r.similarityThreshold === "number" ? r.similarityThreshold : 0.8,
     writeDedupWindowSec: typeof r.writeDedupWindowSec === "number" ? r.writeDedupWindowSec : 60,
     routes,
-    mcp: { enabled: mcpEnabled },
+    mcp: { enabled: mcpEnabled, paths: mcpPaths },
     inspectionToken: typeof r.inspectionToken === "string" ? r.inspectionToken : undefined,
     dbPath: typeof r.dbPath === "string" ? r.dbPath : "./agentguard.db",
     upstreamTimeoutMs: typeof r.upstreamTimeoutMs === "number" ? r.upstreamTimeoutMs : 30000

@@ -4,9 +4,10 @@
 
 AgentGuard is a free, open-source, self-hosted HTTP reverse proxy and Node.js middleware for independent AI-agent developers and small AI automation teams. It sits between an agent and the APIs or HTTP-based MCP servers it uses, applying deterministic controls against repeated actions, runaway request volume, uncontrolled daily spend, and invalid requests. Enforcement does not depend on an LLM.
 
-> **Current branch:** `hardening/rc3` (unreleased) | **Latest tag:** `v1.0.0-rc.2` · **License:** MIT · **Status:** seeking independent developer testing
+> **Current branch:** `hardening/rc3` (unreleased) | **Latest tag:** `v1.0.0-rc.2` | **License:** MIT | **Status:** seeking independent developer testing
 
-This is an early release candidate, not a security-certified product. The RC3 branch hardens conflicting credential handling, pending/uncertain write retention, MCP request encoding and aggregate request-body buffering. Independent security review is still needed.
+This is an early release candidate, not a security-certified product. The unreleased RC3 hardening pass addresses review findings across identity binding, Unicode and lossless request fingerprints, fail-closed route defaults, webhook request representation, strict configuration validation, path normalization, inspection access and request-body resource limits. It also adds soak and transport smoke tests. Independent security review is still needed.
+
 Drop AgentGuard in front of **any backend/API or HTTP MCP server**:
 
 - **Standalone reverse proxy:** `agentguard start --config agentguard.config.json`
@@ -25,14 +26,14 @@ SQLite database through a `Store` interface.
 | Identity tagging | `verified_agent`, `unverified_agent`, `unverified_bot`, `human`; conflicting `Authorization` and `x-api-key` credentials are rejected with HTTP 400; verified `x-agent-id` values are scoped to the API-key hash |
 | MCP lifecycle exemption | JSON-RPC lifecycle methods are exempt from rate limits; batch arrays are rejected on paths containing an `mcp` segment; MCP requests require UTF-8 JSON and reject non-identity `Content-Encoding` with HTTP 415 |
 | Canonical paths | Policy matching and upstream forwarding use the same normalized path: percent-decoded, lowercase, duplicate slashes collapsed, dot segments resolved, and trailing slash removed. Encoded separators and ambiguous control/delimiter bytes are rejected with HTTP 400. |
-| Unmatched routes | `defaultPolicy: "allow" | "deny"`; defaults to `allow` for backward compatibility, and `agentguard doctor` warns. Use `deny` to reject paths without an explicit route. |
+| Unmatched routes | `defaultPolicy: "allow" | "deny"`; generated configuration defaults to `deny`. Configurations that omit the field retain `allow` for backward compatibility, and `agentguard doctor` warns. |
 | Semantic loop detection | Sliding-window Jaccard similarity over POST bodies and GET query strings; blocks with `429`, `Retry-After` and an agent-readable instruction |
-| Duplicate write guard | Tracks writes as `pending`, `committed`, or `uncertain`; blocks active duplicates with `409`. A completed upstream `2xx` commits, a `4xx` releases, and a `5xx`/timeout/socket error remains uncertain. |
+| Duplicate write guard | Tracks writes as `pending`, `committed`, `released`, or `uncertain`; blocks active duplicates with `409`. A completed upstream `2xx` commits, a `4xx` releases, and a `5xx`/timeout/socket error remains uncertain. |
 | Idempotency-Key | Does not disable duplicate protection. The key is scoped to principal + route + payload; reusing a key with a different payload returns `422 idempotency_key_conflict`. |
 | Per-route caps and daily budget | Route rate limits and a SQLite-persisted daily budget limit |
 | Reverse-proxy request-body resource limits | 10 MiB per body, 64 MiB aggregate buffered bodies and 32 concurrent body reads; excess in-flight load receives HTTP 503 with Retry-After |
-| Validation hooks | Route-level `block` or fail-closed webhook validation; webhook receives a reduced request context and must return `2xx` with `{ "allow": true }` |
-| Inspection endpoints | `GET /__agentguard/health`, `/stats`, and `/events?limit=50`; localhost-only unless protected by `inspectionToken` |
+| Validation hooks | Route-level `block` or fail-closed webhook validation; webhook receives filtered headers, query, content type, parsed JSON (when available), raw UTF-8 text and base64 raw bytes, and must return `2xx` with `{ "allow": true }` |
+| Inspection endpoints | `GET /__agentguard/health`, `/stats`, and `/events?limit=50`; requires `inspectionToken` from every client; without a configured token, inspection endpoints return 401. The token is compared in constant time and never forwarded upstream. Do not expose inspection routes through a public edge proxy. |
 
 ---
 
@@ -51,18 +52,20 @@ npm run test:mcp
 
 ```bash
 node dist/cli.js init --config agentguard.config.json
-# Edit targetUrl and verifiedKeys in the generated file.
+# Edit targetUrl and verifiedKeys. Keep the generated inspectionToken secret.
 node dist/cli.js doctor --config agentguard.config.json
 # Machine-readable output for scripts and AI agents:
 node dist/cli.js doctor --config agentguard.config.json --json
 node dist/cli.js start --config agentguard.config.json
 ```
 
-Inspection endpoints are served on the proxy port:
+Inspection endpoints are served on the proxy port and require the generated `x-agentguard-token` header:
 
 - `GET /__agentguard/health`
 - `GET /__agentguard/stats`
 - `GET /__agentguard/events?limit=50`
+
+If you use the example JSON instead of `agentguard init`, set a private `inspectionToken` of at least 32 characters. Without it, inspection endpoints return `401`.
 
 ---
 
@@ -80,9 +83,15 @@ An `Idempotency-Key` is recorded alongside the principal, route and payload hash
 
 ## Path normalization
 
-AgentGuard canonicalizes the incoming path once and uses that exact canonical path for both route policy evaluation and upstream forwarding. Canonicalization lowercases paths, safely decodes and URI-re-encodes percent-encoding, collapses repeated slashes, resolves POSIX dot segments and removes trailing slashes except for the root path. Encoded slash/backslash, null bytes, encoded query/fragment delimiters and malformed percent-encoding are rejected. Configure route paths in lowercase. This deliberately makes path matching case-insensitive and can change behavior for case-sensitive upstream applications; test route compatibility before deployment.
+AgentGuard canonicalizes the incoming path once and uses that exact canonical path for both route policy evaluation and upstream forwarding. Canonicalization lowercases paths, safely decodes and URI-re-encodes percent-encoding, collapses repeated slashes, resolves POSIX dot segments and removes trailing slashes except for the root path. Encoded slash/backslash, null bytes, encoded query/fragment delimiters, nested/double-encoded reserved delimiters and malformed percent-encoding are rejected. Configure route paths in lowercase. This deliberately makes path matching case-insensitive and can change behavior for case-sensitive upstream applications; test route compatibility before deployment.
 
 JSON-RPC batch arrays are not supported on MCP routes. Send one JSON-RPC request per HTTP request. MCP routes reject compressed request bodies and require valid UTF-8 JSON. A UTF-8 BOM is accepted for parsing; UTF-16 and malformed JSON bodies are rejected. Paths containing an mcp segment are treated as MCP routes.
+
+## Transport and deployment
+
+The built-in listener accepts HTTP/1.1 only. It does not terminate TLS or serve HTTP/2, and it does not negotiate HTTP/2 with upstreams. Put AgentGuard behind a maintained TLS/HTTP/2 edge proxy such as Caddy, Nginx or Envoy; bind AgentGuard to loopback or a private interface and block public access to `__agentguard` inspection paths. A starting Caddy configuration is in `deploy/Caddyfile.example`. AgentGuard can forward to `http://` or `https://` upstreams using HTTP/1.1 and Node.js certificate verification.
+
+Run the 10-minute memory/latency soak with `npm run test:soak`; it then adds a 60-second idle/GC drain to measure retained memory. For an actual deployed TLS/HTTP2 edge, run `AGENTGUARD_EDGE_URL=https://your-domain npm run test:edge` (set `AGENTGUARD_EDGE_API_PATH` if your health route differs). For a trusted HTTPS upstream, run `AGENTGUARD_HTTPS_UPSTREAM_URL=https://upstream/health npm run test:https-upstream`. Set `AGENTGUARD_SOAK_MS` and `AGENTGUARD_SOAK_CONCURRENCY` to adjust duration and concurrency. This test checks memory growth and health-endpoint latency; it is not a substitute for a multi-day production soak or real deployment testing through your chosen TLS edge proxy.
 
 ## Security model and coverage boundaries
 
@@ -114,7 +123,7 @@ authorization to close those paths. AgentGuard is an enforcement layer, not a
 replacement for least-privilege credentials or authorization in the backend.
 
 Validation hooks are configured per route. A custom webhook can inspect an MCP
-JSON-RPC body and apply tool-specific decisions; per-tool policy logic must be implemented in the configured webhook.
+JSON-RPC body and apply tool-specific decisions; per-tool policy logic must be implemented in the configured webhook. The webhook receives the raw request body (including base64 bytes) and query string, so only send it to a destination you trust to process that data.
 
 Webhook redirects are rejected. Administrators must still configure webhook
 destinations they trust and apply appropriate outbound network restrictions;

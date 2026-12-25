@@ -1,0 +1,6 @@
+agentguard.example.com {
+    @inspection path /__agentguard/*
+    respond @inspection 404
+
+    reverse_proxy 127.0.0.1:8080
+}

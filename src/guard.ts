@@ -1,4 +1,5 @@
 import type { AgentGuardConfig } from "./config.js";
+import { timingSafeEqual } from "node:crypto";
 import type { Store, Identity, Verdict } from "./store.js";
 import {
   classifyIdentity,
@@ -51,6 +52,12 @@ export interface AgentGuard {
 export class PayloadTooLargeError extends Error { constructor(){ super("Request body exceeds 10 MB limit."); this.name="PayloadTooLargeError"; } }
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function isMcpRoute(path: string, config: AgentGuardConfig): boolean {
+  if (config.mcp?.enabled === false) return false;
+  if (/(?:^|\/)mcp(?:\/|$)/i.test(path)) return true;
+  return (config.mcp?.paths ?? ["/mcp"]).some(pattern => pattern.endsWith("*") ? path.startsWith(pattern.slice(0,-1)) : path === pattern);
+}
 
 const INSTRUCTIONS: Record<string, string> = {
   budget_exceeded:
@@ -144,7 +151,7 @@ export async function evaluateRequest(
     : `${req.method.toUpperCase()}:${canonicalPath}`;
 
   const mcpEnabled = config.mcp?.enabled !== false;
-  const mcpRoute = /(?:^|\/)mcp(?:\/|$)/i.test(canonicalPath);
+  const mcpRoute = isMcpRoute(canonicalPath, config);
   const mcpLifecycle = mcpEnabled && isMcpLifecycle(body);
   const toolsCall = mcpEnabled && isMcpToolsCall(body);
 
@@ -262,6 +269,9 @@ export async function evaluateRequest(
       headers: req.headers,
       body: body.json,
       bodyText: body.raw ? body.raw.toString("utf8") : "",
+      bodyBase64: body.raw ? body.raw.toString("base64") : null,
+      contentType: contentType ?? "",
+      query: req.query,
       ts: now
     });
     if (!result.allow) {
@@ -326,8 +336,7 @@ function isInspectionAllowed(req: any, config: AgentGuardConfig): boolean {
   if (config.inspectionToken && config.inspectionToken.length > 0) {
     return headerValue(req.headers ?? {}, "x-agentguard-token") === config.inspectionToken;
   }
-  const addr: string = req.socket?.remoteAddress ?? "";
-  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+  return false;
 }
 
 export async function handleInspectionRequest(
@@ -337,7 +346,8 @@ export async function handleInspectionRequest(
   store: Store
 ): Promise<boolean> {
   const url = new URL(req.url ?? "/", "http://localhost");
-  const pathname = url.pathname;
+  let pathname: string;
+  try { pathname = canonicalizePath(url.pathname); } catch { return false; }
   if (!pathname.startsWith("/__agentguard/")) return false;
 
   const json = (status: number, payload: unknown): void => {
@@ -349,7 +359,7 @@ export async function handleInspectionRequest(
   if (!isInspectionAllowed(req, config)) {
     json(401, {
       error: "unauthorized",
-      message: "Inspection endpoint requires a valid x-agentguard-token header (or localhost when unset)."
+      message: "Inspection endpoint requires a valid x-agentguard-token header; unauthenticated local access is disabled."
     });
     return true;
   }
@@ -424,8 +434,14 @@ export function createAgentGuard(config: AgentGuardConfig, store: Store): AgentG
     catch (error) { res.statusCode = 400; res.setHeader("content-type", "application/json; charset=utf-8"); res.end(JSON.stringify({ error: "invalid_path", message: (error as Error).message })); return; }
     const url = new URL(req.url ?? "/", "http://localhost");
     if (await handleInspection(req, res)) return;
+    if (req.headers && typeof req.headers === "object") delete req.headers["x-agentguard-token"];
+    if (Array.isArray(req.rawHeaders)) {
+      for (let i = req.rawHeaders.length - 2; i >= 0; i -= 2) {
+        if (String(req.rawHeaders[i]).toLowerCase() === "x-agentguard-token") req.rawHeaders.splice(i, 2);
+      }
+    }
 
-    const isMcpPath = config.mcp?.enabled !== false && /(?:^|\/)mcp(?:\/|$)/i.test(canonicalPath);
+    const isMcpPath = isMcpRoute(canonicalPath, config);
     const contentEncoding = String(req.headers?.["content-encoding"] ?? "identity").trim().toLowerCase();
     if (isMcpPath && contentEncoding !== "identity") {
       req.resume?.();

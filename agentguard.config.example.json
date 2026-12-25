@@ -57,10 +57,13 @@
     }
   ],
   "mcp": {
-    "enabled": true
+    "enabled": true,
+    "paths": [
+      "/mcp"
+    ]
   },
   "inspectionToken": "",
   "dbPath": "./agentguard.db",
   "upstreamTimeoutMs": 30000,
-  "defaultPolicy": "allow"
+  "defaultPolicy": "deny"
 }

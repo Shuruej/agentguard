@@ -43,19 +43,28 @@ describe("AgentGuard RC3 reproduced-finding fixes",()=>{
     const conflict=s.reserveRequest({principalId:"principal",day,amountUsd:0,budgetLimitUsd:100,routeKey:"POST:/state",ts:Date.now(),payloadHash:"hash-b",writeSinceTs:Date.now()-1000,idempotencyKey:"stable-key"});
     expect(conflict.ok).toBe(false);expect(conflict.reason).toBe("idempotency_key_conflict");
   });
+  it("caps concurrent partial body readers at 32 and preserves health responsiveness",async()=>{
+    const target=createServer((req,res)=>{req.resume();res.end("ok");});servers.push(target);const tp=await listen(target);const {proxy,port}=await proxyFor(tp,[],{inspectionToken:"test-inspection-token"});const reqs:any[]=[];const statuses:number[]=[];
+    try{for(let i=0;i<40;i++){const req=httpRequest({hostname:"127.0.0.1",port,path:`/partial-concurrent/${i}`,method:"POST",headers:{"content-type":"application/octet-stream","content-length":"10000000"}});req.on("response",(res:any)=>{statuses.push(res.statusCode??0);res.resume();});req.on("error",()=>{});req.write(Buffer.alloc(1024,0x61));reqs.push(req);}await delay(350);
+      expect(statuses.filter(x=>x===503).length).toBeGreaterThanOrEqual(8);
+      const health=await new Promise<number>((resolve,reject)=>{const req=httpRequest({hostname:"127.0.0.1",port,path:"/__agentguard/health",headers:{"x-agentguard-token":"test-inspection-token"}},res=>{res.resume();res.on("end",()=>resolve(res.statusCode??0));});req.on("error",reject);req.end();});expect(health).toBe(200);
+    }finally{for(const req of reqs)req.destroy();await delay(100);await proxy.close();}
+  });
   it("rejects compressed, BOM-invalid and alternate-path MCP batches",async()=>{
-    let hits=0;const target=createServer((req,res)=>{hits++;req.resume();res.end("unexpected");});servers.push(target);const tp=await listen(target);const {proxy,port}=await proxyFor(tp,[{path:"/mcp",method:"POST",maxPerWindow:100},{path:"/api/mcp",method:"POST",maxPerWindow:100}]);
+    let hits=0;const target=createServer((req,res)=>{hits++;req.resume();res.end("unexpected");});servers.push(target);const tp=await listen(target);const {proxy,port}=await proxyFor(tp,[{path:"/mcp",method:"POST",maxPerWindow:100},{path:"/api/mcp",method:"POST",maxPerWindow:100},{path:"/api/bridge",method:"POST",maxPerWindow:100}],{mcp:{enabled:true,paths:["/api/bridge"]}});
     try{const batch=Buffer.from(JSON.stringify(Array.from({length:20},(_,i)=>({jsonrpc:"2.0",id:i+1,method:"tools/call",params:{name:"demo",arguments:{i}}}))));
       const gzip=await rawRequest(port,"/mcp",gzipSync(batch),{"content-type":"application/json","content-encoding":"gzip","x-api-key":KEY});expect(gzip.status).toBe(415);expect(JSON.parse(gzip.body).error).toBe("unsupported_content_encoding");
       const utf8bom=await rawRequest(port,"/mcp",Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),batch]),{"content-type":"application/json","x-api-key":KEY});expect(utf8bom.status).toBe(400);expect(JSON.parse(utf8bom.body).error).toBe("mcp_batch_not_supported");
       const utf16=await rawRequest(port,"/mcp",Buffer.concat([Buffer.from([0xff,0xfe]),Buffer.from(batch.toString("utf8"),"utf16le")]),{"content-type":"application/json","x-api-key":KEY});expect(utf16.status).toBe(400);expect(JSON.parse(utf16.body).error).toBe("mcp_invalid_json");
       const alternate=await rawRequest(port,"/api/mcp",batch,{"content-type":"application/json","x-api-key":KEY});expect(alternate.status).toBe(400);expect(JSON.parse(alternate.body).error).toBe("mcp_batch_not_supported");expect(hits).toBe(0);
+      const configured=await rawRequest(port,"/api/bridge",batch,{"content-type":"application/json","x-api-key":KEY});expect(configured.status).toBe(400);expect(JSON.parse(configured.body).error).toBe("mcp_batch_not_supported");expect(hits).toBe(0);
+      const configuredGzip=await rawRequest(port,"/api/bridge",gzipSync(batch),{"content-type":"application/json","content-encoding":"gzip","x-api-key":KEY});expect(configuredGzip.status).toBe(415);expect(JSON.parse(configuredGzip.body).error).toBe("unsupported_content_encoding");expect(hits).toBe(0);
     }finally{await proxy.close();}
   });
   it("caps aggregate buffered request bodies and keeps the health endpoint responsive",async()=>{
-    const target=createServer((req,res)=>{req.resume();res.end("ok");});servers.push(target);const tp=await listen(target);const {proxy,port}=await proxyFor(tp,[]);const body=Buffer.alloc(9*1024*1024,0x61);const reqs:any[]=[];const statuses:number[]=[];
+    const target=createServer((req,res)=>{req.resume();res.end("ok");});servers.push(target);const tp=await listen(target);const {proxy,port}=await proxyFor(tp,[],{inspectionToken:"test-inspection-token"});const body=Buffer.alloc(9*1024*1024,0x61);const reqs:any[]=[];const statuses:number[]=[];
     try{for(let i=0;i<10;i++){const req=httpRequest({hostname:"127.0.0.1",port,path:`/partial/${i}`,method:"POST",headers:{"content-type":"application/octet-stream","content-length":String(9.5*1024*1024)}});req.on("response",(res:any)=>{statuses.push(res.statusCode??0);res.resume();});req.on("error",()=>{});req.write(body);reqs.push(req);}await delay(350);
-      const started=performance.now();const health=await new Promise<number>((resolve,reject)=>{const req=httpRequest({hostname:"127.0.0.1",port,path:"/__agentguard/health"},res=>{res.resume();res.on("end",()=>resolve(res.statusCode??0));});req.on("error",reject);req.end();});const latency=performance.now()-started;
+      const started=performance.now();const health=await new Promise<number>((resolve,reject)=>{const req=httpRequest({hostname:"127.0.0.1",port,path:"/__agentguard/health",headers:{"x-agentguard-token":"test-inspection-token"}},res=>{res.resume();res.on("end",()=>resolve(res.statusCode??0));});req.on("error",reject);req.end();});const latency=performance.now()-started;
       expect(statuses).toContain(503);expect(health).toBe(200);expect(latency).toBeLessThan(1000);
     }finally{for(const req of reqs)req.destroy();await delay(100);await proxy.close();}
   });

@@ -48,7 +48,7 @@ Usage:
   agentguard start   [--config agentguard.config.json]
   agentguard version
 
-Inspection endpoints (on the proxy port):
+Inspection endpoints (on the proxy port; require x-agentguard-token from config):
   GET /__agentguard/health
   GET /__agentguard/stats
   GET /__agentguard/events?limit=50
@@ -161,6 +161,7 @@ async function runDoctor(configPath: string, jsonOutput: boolean): Promise<void>
 
   add("default-policy", config.defaultPolicy === "deny" ? "pass" : "warn",
     config.defaultPolicy === "deny" ? "Unmatched routes are denied" : "defaultPolicy=allow: unmatched routes pass without route-specific controls; set defaultPolicy=deny for fail-closed routing");
+  add("inspection-access", config.inspectionToken ? "pass" : "warn", config.inspectionToken ? "Inspection endpoints require the configured token" : "Inspection endpoints are disabled until inspectionToken is configured");
   add("mcp-configuration", config.mcp?.enabled ? "pass" : "warn",
     config.mcp?.enabled ? "HTTP MCP lifecycle handling is enabled; JSON-RPC batch arrays are rejected" : "MCP lifecycle handling is disabled");
   add("enforcement-boundary", "warn",
@@ -194,9 +195,10 @@ async function main(): Promise<void> {
       console.log(`[agentguard] ${targetPath} already exists; leaving it unchanged.`);
       return;
     }
-    writeFileSync(targetPath, JSON.stringify(defaultConfig(), null, 2) + "\n", "utf8");
+    writeFileSync(targetPath, JSON.stringify(defaultConfig(), null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
     console.log(`[agentguard] wrote ${targetPath}`);
-    console.log(`[agentguard] edit "targetUrl" and "verifiedKeys", then run: agentguard start --config ${targetPath}`);
+    console.log(`[agentguard] edit "targetUrl" and "verifiedKeys". A private inspectionToken was generated; keep this config file secret.`);
+    console.log(`[agentguard] then run: agentguard start --config ${targetPath}`);
     return;
   }
 
@@ -214,7 +216,7 @@ async function main(): Promise<void> {
     const { port, host } = await proxy.listen();
     console.log(`[agentguard] mode=${config.mode} listening on http://${host}:${port} -> ${config.targetUrl}`);
     console.log(`[agentguard] db=${dbPath}`);
-    console.log("[agentguard] inspection: GET /__agentguard/health | /stats | /events?limit=50");
+    console.log("[agentguard] inspection: GET /__agentguard/health | /stats | /events?limit=50 (requires x-agentguard-token)");
 
     let shuttingDown = false;
     const shutdown = async (): Promise<void> => {

@@ -46,7 +46,14 @@ export function createSqliteStore(dbPath:string):Store {
  db.exec("PRAGMA busy_timeout=5000");
  if(dbPath!==":memory:") db.exec("PRAGMA journal_mode=WAL");
  db.exec("PRAGMA synchronous=NORMAL");
- const q=(sql:string)=>db.prepare(sql);
+ // Reuse a bounded set of static prepared statements instead of allocating a
+ // new native SQLite statement for every audit event and request operation.
+ const statementCache = new Map<string, any>();
+ const q=(sql:string):any=>{
+  let statement=statementCache.get(sql);
+  if(!statement){statement=db.prepare(sql);statementCache.set(sql,statement);}
+  return statement;
+ };
  db.exec(SCHEMA);
  const cols=q("PRAGMA table_info(daily_spend)").all() as Array<{name:string}>;
  if(!cols.some(c=>c.name==="spend_micro")) {

@@ -9,6 +9,9 @@ export interface ValidationContext {
   headers: Record<string, string | string[] | undefined>;
   body: unknown;
   bodyText: string;
+  bodyBase64: string | null;
+  contentType: string;
+  query: string;
   ts: number;
 }
 
@@ -65,7 +68,11 @@ export async function runValidation(
         identity: ctx.identity,
         ts: ctx.ts,
         headers: pickHeaders(ctx.headers),
-        body: ctx.body
+        contentType: ctx.contentType,
+        query: ctx.query,
+        body: ctx.body,
+        bodyText: ctx.bodyText,
+        bodyBase64: ctx.bodyBase64
       };
 
       const res = await fetch(webhook, {

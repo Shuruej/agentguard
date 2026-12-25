@@ -20,7 +20,7 @@ export interface ParsedBody {
 const BOT_UA_RE =
   /(bot|crawler|spider|agent|script|curl|wget|python|node-fetch|node|axios|undici|go-http|java\/|okhttp|libwww|httpclient|postman|insomnia|powershell|scrapy)/i;
 
-const TOKEN_RE = /[a-z0-9]+/gi;
+const TOKEN_RE = /[\p{L}\p{N}]+|(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*)/gu;
 
 export class InvalidPathError extends Error {
   constructor(message: string) { super(message); this.name = "InvalidPathError"; }
@@ -33,7 +33,7 @@ export function canonicalizePath(rawPath: string): string {
   let decoded: string;
   try { decoded = decodeURIComponent(rawPath); }
   catch { throw new InvalidPathError("Path contains invalid percent encoding."); }
-  if (decoded.includes("\\") || decoded.includes("\0") || decoded.includes("?") || decoded.includes("#") || /%(?:2f|5c|00)/i.test(decoded)) {
+  if (decoded.includes("\\") || decoded.includes("\0") || decoded.includes("?") || decoded.includes("#") || /%(?:25)*(?:2e|2f|5c|00|3f|23)/i.test(decoded)) {
     throw new InvalidPathError("Path contains an ambiguous separator or control character.");
   }
   const segments: string[] = [];
@@ -43,7 +43,7 @@ export function canonicalizePath(rawPath: string): string {
     segments.push(segment);
   }
   const normalized = ("/" + segments.join("/")).toLowerCase();
-  try { return encodeURI(normalized.replace(/%/g, "%25")); }
+  try { return encodeURI(normalized); }
   catch { throw new InvalidPathError("Path cannot be safely encoded for upstream forwarding."); }
 }
 
@@ -177,13 +177,29 @@ export function isMcpToolsCall(body: ParsedBody): boolean {
 export function tokenizePayload(body: ParsedBody, query?: string): string[] {
   const seen = new Set<string>();
   const addFrom = (text: string): void => {
-    for (const match of text.toLowerCase().matchAll(TOKEN_RE)) {
+    for (const match of text.normalize("NFKC").toLowerCase().matchAll(TOKEN_RE)) {
       const token = match[0];
-      if (token.length >= 2) seen.add(token);
+      if (token.length > 0) {
+        seen.add(token);
+        if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(token)) {
+          const chars = Array.from(token);
+          for (const ch of chars) seen.add(ch);
+          for (let i = 0; i + 1 < chars.length; i++) seen.add(chars[i] + chars[i + 1]);
+        }
+      }
     }
   };
 
-  if (body.raw && body.raw.length > 0) addFrom(body.raw.toString("utf8"));
+  if (body.raw && body.raw.length > 0) {
+    const rawText = body.raw.toString("utf8").replace(/^\uFEFF/, "");
+    if (body.isJson) {
+      try {
+        const parsed = body.json as Record<string, unknown> | null;
+        const isToolCall = Boolean(parsed && !Array.isArray(parsed) && parsed.jsonrpc === "2.0" && parsed.method === "tools/call");
+        addFrom(canonicalJsonLossless(rawText, isToolCall));
+      } catch { addFrom(rawText); }
+    } else addFrom(rawText);
+  }
   if (query && query.length > 0) {
     const q = query.startsWith("?") ? query.slice(1) : query;
     try {
@@ -196,7 +212,7 @@ export function tokenizePayload(body: ParsedBody, query?: string): string[] {
 }
 
 export function jaccard(a: string[], b: string[]): number {
-  if (a.length === 0 && b.length === 0) return 1;
+  if (a.length === 0 && b.length === 0) return 0;
   const setA = new Set(a);
   const setB = new Set(b);
   let inter = 0;
@@ -206,35 +222,40 @@ export function jaccard(a: string[], b: string[]): number {
   return inter / union;
 }
 
-function canonicalJson(value: unknown): string {
-  if (value === null) return "null";
-  const t = typeof value;
-  if (t === "string" || t === "number" || t === "boolean") return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
-  if (t === "object") {
-    const obj = value as Record<string, unknown>;
-    const keys = Object.keys(obj).sort();
-    return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalJson(obj[k])).join(",") + "}";
-  }
-  return "null";
+function normalizeNumberToken(token: string): string {
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(token);
+  if (!match) throw new Error("invalid JSON number");
+  const sign = match[1] === "-" ? "-" : "";
+  const fraction = match[3] ?? "";
+  let digits = (match[2] + fraction).replace(/^0+/, "");
+  if (!digits) return "0";
+  let exponent = BigInt(match[4] ?? "0") - BigInt(fraction.length);
+  while (digits.length > 1 && digits.endsWith("0")) { digits = digits.slice(0, -1); exponent++; }
+  return sign + digits + "e" + exponent.toString();
+}
+
+function canonicalJsonLossless(source: string, omitTopLevelId = false): string {
+  let i = 0;
+  const ws = (): void => { while (i < source.length && /\s/.test(source[i]!)) i++; };
+  const parseString = (): string => { const start = i++; while (i < source.length) { const c = source[i++]!; if (c === "\\") { i++; continue; } if (c === '"') return JSON.stringify(JSON.parse(source.slice(start, i))); } throw new Error("unterminated JSON string"); };
+  const parseValue = (omitId = false): string => {
+    ws(); const c = source[i]; if (c === '"') return parseString();
+    if (c === "[") { i++; ws(); const items:string[]=[]; if(source[i]==="]"){i++;return "[]";} while(true){items.push(parseValue());ws();if(source[i]==="]"){i++;break;}if(source[i++]!==",")throw new Error("invalid JSON array");}return "["+items.join(",")+"]"; }
+    if (c === "{") { i++;ws();const entries:Array<[string,string]>=[];if(source[i]==="}"){i++;return "{}";}while(true){ws();if(source[i]!== '"')throw new Error("invalid JSON key");const keyToken=parseString();const key=JSON.parse(keyToken) as string;ws();if(source[i++]!==":")throw new Error("missing colon");const v=parseValue();entries.push([key,v]);ws();if(source[i]==="}"){i++;break;}if(source[i++]!==",")throw new Error("invalid object");}const last=new Map<string,string>();for(const [k,v] of entries)last.set(k,v);const keys=[...last.keys()].filter(k=>!(omitId&&k==="id")).sort();return "{"+keys.map(k=>JSON.stringify(k)+":"+last.get(k)).join(",")+"}"; }
+    const rest=source.slice(i);const num=/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(rest);if(num){i+=num[0].length;return normalizeNumberToken(num[0]);}for(const literal of ["true","false","null"])if(rest.startsWith(literal)){i+=literal.length;return literal;}throw new Error("invalid JSON value");
+  };
+  const result=parseValue(omitTopLevelId);ws();if(i!==source.length)throw new Error("trailing JSON data");return result;
 }
 
 export function hashPayload(body: ParsedBody): string {
   const h = createHash("sha256");
-  if (body.isJson && body.json !== null) {
-    const value = body.json;
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      const message = value as Record<string, unknown>;
-      if (message.jsonrpc === "2.0" && message.method === "tools/call") {
-        // JSON-RPC ids correlate responses; they do not change the requested tool action.
-        const { id: _requestId, ...action } = message;
-        h.update(canonicalJson(action));
-      } else {
-        h.update(canonicalJson(value));
-      }
-    } else {
-      h.update(canonicalJson(value));
-    }
+  if (body.isJson && body.raw) {
+    try {
+      const text = body.raw.toString("utf8").replace(/^\uFEFF/, "");
+      const parsed = body.json as Record<string, unknown> | null;
+      const isToolCall = Boolean(parsed && !Array.isArray(parsed) && parsed.jsonrpc === "2.0" && parsed.method === "tools/call");
+      h.update(canonicalJsonLossless(text, isToolCall));
+    } catch { h.update(body.raw); }
   } else if (body.raw) h.update(body.raw);
   return h.digest("hex");
 }

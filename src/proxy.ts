@@ -3,7 +3,7 @@ import * as https from "node:https";
 import { URL } from "node:url";
 import type { AgentGuardConfig } from "./config.js";
 import type { Store } from "./store.js";
-import { evaluateRequest, handleInspectionRequest, writeDecision, PayloadTooLargeError } from "./guard.js";
+import { evaluateRequest, handleInspectionRequest, writeDecision, PayloadTooLargeError, isMcpRoute } from "./guard.js";
 import { canonicalizePath, InvalidPathError } from "./detectors.js";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -43,7 +43,7 @@ function filterRequestHeaders(headers: http.IncomingHttpHeaders): Record<string,
   for (const [key, value] of Object.entries(headers)) {
     if (value === undefined) continue;
     const lower = key.toLowerCase();
-    if (HOP_BY_HOP.has(lower) || nominated.has(lower) || lower === "host" || lower === "content-length") continue;
+    if (HOP_BY_HOP.has(lower) || nominated.has(lower) || lower === "host" || lower === "content-length" || lower === "x-agentguard-token") continue;
     out[key] = value as string | string[];
   }
   return out;
@@ -210,7 +210,7 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
     const rawPath = queryIndex >= 0 ? rawTarget.slice(0, queryIndex) : rawTarget;
     const query = queryIndex >= 0 ? rawTarget.slice(queryIndex) : "";
     const canonicalPath = canonicalizePath(rawPath);
-    const isMcpPath = config.mcp?.enabled !== false && /(?:^|\/)mcp(?:\/|$)/i.test(canonicalPath);
+    const isMcpPath = isMcpRoute(canonicalPath, config);
     const contentEncoding = String(req.headers["content-encoding"] ?? "identity").trim().toLowerCase();
     if (isMcpPath && contentEncoding !== "identity") {
       req.resume();
