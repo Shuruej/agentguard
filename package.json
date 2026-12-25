@@ -1,7 +1,7 @@
 {
   "name": "agentguard",
   "version": "1.0.0-rc.2",
-  "description": "Reverse proxy & middleware that protects SaaS APIs and MCP servers from runaway or abusive AI agents.",
+  "description": "Open-source execution-safety gateway for AI agent developers: prevent duplicate writes, runaway requests, and uncontrolled API spend.",
   "license": "MIT",
   "type": "module",
   "bin": {

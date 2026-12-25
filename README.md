@@ -1,8 +1,8 @@
 # AgentGuard
 
-**Deterministic safety and resource controls for AI agents.**
+**A lightweight execution-safety gateway for AI agent developers.**
 
-AgentGuard is a self-hosted HTTP reverse proxy and Node.js middleware that sits between AI agents and the APIs or HTTP-based MCP servers they use. It applies predictable controls to repeated actions, request volume, daily spend, and configured validation rules, without requiring an LLM in the enforcement path.
+AgentGuard is a free, open-source, self-hosted HTTP reverse proxy and Node.js middleware for independent AI-agent developers and small AI automation teams. It sits between an agent and the APIs or HTTP-based MCP servers it uses, applying deterministic controls against repeated actions, runaway request volume, uncontrolled daily spend, and invalid requests. Enforcement does not depend on an LLM.
 
 > **Release candidate:** `v1.0.0-rc.2` · **License:** MIT · **Status:** seeking independent developer testing
 
@@ -111,9 +111,7 @@ authorization to close those paths. AgentGuard is an enforcement layer, not a
 replacement for least-privilege credentials or authorization in the backend.
 
 Validation hooks are configured per route. A custom webhook can inspect an MCP
-JSON-RPC body and apply tool-specific decisions, but v1.0 does not include a
-built-in per-tool permission language or a global agent identity/reputation
-network.
+JSON-RPC body and apply tool-specific decisions; per-tool policy logic must be implemented in the configured webhook.
 
 Webhook redirects are rejected. Administrators must still configure webhook
 destinations they trust and apply appropriate outbound network restrictions;
