@@ -133,7 +133,7 @@ The official MCP SDK example defined `safe_echo` as side-effect-free, but AgentG
 ### Remediation
 
 - Added `mcp.readOnlyTools`, an exact, case-sensitive allowlist of MCP tool names that the operator has verified are side-effect-free. The list defaults to empty.
-- Protocol-defined retrieval/discovery operations (`resources/read`, `prompts/get`, `completion/complete` and `server/discover`) are classified as reads; resource-template listing is covered by the MCP lifecycle/list exemption.
+- Protocol-defined retrieval/discovery operations (`resources/read`, `resources/templates/list`, `prompts/get`, `completion/complete` and `server/discover`) are classified as reads. Resource-template listing remains subject to configured route rate limits; only the pre-existing lifecycle/list methods retain their lifecycle exemption.
 - A `tools/call` is exempt from duplicate-write reservation only when its parsed JSON-RPC method and tool name match an exact allowlisted entry on a recognized MCP route. Missing, malformed, non-string, or unlisted tool names remain write-protected by default.
 - The exemption does not disable route rate limits, daily budget accounting, validation hooks, or semantic-loop detection. It only avoids a duplicate-write reservation for the declared read-only tool.
 - Updated the runnable Express MCP example to allowlist `safe_echo`; write tools remain unlisted.
@@ -141,7 +141,7 @@ The official MCP SDK example defined `safe_echo` as side-effect-free, but AgentG
 ### Verification on Node.js 24.15.0
 
 - TypeScript build: passed.
-- Automated test suite: **90/90 passed** across four test files.
+- Automated test suite: **91/91 passed** across four test files.
 - Official MCP SDK Streamable HTTP E2E: passed. Repeating the same `safe_echo` call succeeded; the restricted tool was still denied by its validation webhook; the expected safe-tool execution count was three.
 - Dedicated unit regressions: allowlisted read-only tool repeats are allowed; an unlisted `create_demo_record` tool remains blocked as a duplicate write; protocol-defined retrieval requests are not write-deduped; route rate limits, daily spend limits and route validation still apply; malformed and duplicate allowlist configuration is rejected.
 - `npm audit` and `npm audit --omit=dev`: zero vulnerabilities.

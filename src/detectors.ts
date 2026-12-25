@@ -8,7 +8,6 @@ export const MCP_LIFECYCLE_METHODS = new Set<string>([
   "notifications/initialized",
   "tools/list",
   "resources/list",
-  "resources/templates/list",
   "prompts/list",
   "ping"
 ]);
@@ -185,6 +184,7 @@ export function isMcpLifecycle(body: ParsedBody): boolean {
 }
 
 const MCP_READ_ONLY_METHODS = new Set<string>([
+  "resources/templates/list",
   "resources/read",
   "prompts/get",
   "completion/complete",

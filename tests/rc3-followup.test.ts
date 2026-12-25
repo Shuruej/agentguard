@@ -162,6 +162,15 @@ describe("RC3 remaining review findings",()=>{
     }
   });
 
+  it("keeps route rate limits active for read-only resource-template listing",async()=>{
+    const store=newStore();
+    const cfg=base({maxSimilarCalls:1000,similarityThreshold:1,mcp:{enabled:true},routes:[{path:"/mcp",method:"POST",maxPerWindow:1}]});
+    const request=(id:number,cursor:string)=>({method:"POST",path:"/mcp",query:"",headers:{"content-type":"application/json","x-api-key":"test-key"},remoteAddress:"127.0.0.1",body:Buffer.from(JSON.stringify({jsonrpc:"2.0",id,method:"resources/templates/list",params:{cursor}}))});
+    expect((await evaluateRequest(request(20,"page-a"),cfg,store)).verdict).toBe("allowed");
+    const limited=await evaluateRequest(request(21,"page-b"),cfg,store);
+    expect(limited.verdict).toBe("blocked");expect(limited.reason).toBe("rate_limit_exceeded");
+  });
+
   it("keeps route rate limits, budget limits and validation active for read-only MCP tools",async()=>{
     const request=(id:number,message:string)=>({method:"POST",path:"/mcp",query:"",headers:{"content-type":"application/json","x-api-key":"test-key"},remoteAddress:"127.0.0.1",body:Buffer.from(JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:"safe_echo",arguments:{message}}}))});
     const rateStore=newStore();
