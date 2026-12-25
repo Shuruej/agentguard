@@ -100,6 +100,22 @@ describe("AgentGuard RC3 reproduced-finding fixes",()=>{
       expect(statuses).toContain(503);expect(health).toBe(200);expect(latency).toBeLessThan(1000);
     }finally{for(const req of reqs)req.destroy();await delay(100);await proxy.close();}
   });
+  it("keeps distinct case-sensitive upstream write paths separate in duplicate fingerprints", async () => {
+    const forwarded: string[] = [];
+    const target = createServer((req, res) => { forwarded.push(req.url ?? ""); req.resume(); res.end("ok"); });
+    servers.push(target);
+    const tp = await listen(target);
+    const { proxy, port } = await proxyFor(tp, [{ path: "/api/customers/*", method: "POST", maxPerWindow: 100 }]);
+    const body = Buffer.from(JSON.stringify({ action: "update", status: "active" }));
+    try {
+      const upper = await rawRequest(port, "/API/Customers/ABC123", body, { "content-type": "application/json", "x-api-key": KEY });
+      const lower = await rawRequest(port, "/api/customers/abc123", body, { "content-type": "application/json", "x-api-key": KEY });
+      expect(upper.status).toBe(200);
+      expect(lower.status).toBe(200);
+      expect(forwarded).toEqual(["/API/Customers/ABC123", "/api/customers/abc123"]);
+    } finally { await proxy.close(); }
+  });
+
   it("rejects malformed UTF-8 JSON on MCP routes before forwarding", async () => {
     let hits = 0;
     const target = createServer((req, res) => { hits++; req.resume(); res.end("unexpected"); });

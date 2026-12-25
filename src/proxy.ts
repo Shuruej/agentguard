@@ -278,6 +278,7 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
         {
           method: req.method ?? "GET",
           path: canonicalPath,
+          fingerprintPath: forwardingPath,
           query,
           headers: req.headers,
           body,

@@ -153,7 +153,7 @@ A timeout does not prove that the upstream failed to perform its side effect. Pe
 
 An `Idempotency-Key` is recorded alongside the principal, route and payload hash. Reusing the same key with a different payload returns HTTP `422`. Repeating an already-reserved payload remains blocked even if a client supplies a new or random key. AgentGuard does not replay a previously stored upstream response; the upstream service should also implement its own idempotency contract for consequential writes.
 
-The duplicate-write fingerprint includes the HTTP method, normalized path, exact query string and canonical request body. Query parameters are not reordered or semantically normalized because parameter ordering and encoding can be application- or signature-sensitive. Use a stable `Idempotency-Key` and the upstream service?s own idempotency contract for consequential operations; do not rely on payload similarity to identify semantically equivalent requests.
+The duplicate-write fingerprint includes the HTTP method, normalized path (with caller casing preserved), exact query string and canonical request body. Query parameters are not reordered or semantically normalized because parameter ordering and encoding can be application- or signature-sensitive. Use a stable `Idempotency-Key` and the upstream service?s own idempotency contract for consequential operations; do not rely on payload similarity to identify semantically equivalent requests.
 
 ## Path normalization
 

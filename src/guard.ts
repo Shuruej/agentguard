@@ -12,6 +12,7 @@ import {
   jaccard,
   hashWriteRequest,
   canonicalizePath,
+  normalizePathForForwarding,
   matchRoute,
   headerValue,
   hasConflictingApiCredentials
@@ -21,6 +22,8 @@ import { runValidation } from "./validators.js";
 export interface GuardRequest {
   method: string;
   path: string;
+  /** Normalized path with caller casing, used only for upstream write fingerprints. */
+  fingerprintPath?: string;
   query: string;
   headers: Record<string, string | string[] | undefined>;
   body: Buffer | null;
@@ -161,7 +164,7 @@ export async function evaluateRequest(
   const isMutating = MUTATING_METHODS.has(req.method.toUpperCase()) || toolsCall;
   const tokens = tokenizePayload(body, req.query);
   const idemKey = headerValue(req.headers, "idempotency-key")?.trim() || undefined;
-  const payloadHash = isMutating ? hashWriteRequest(body, req.method, canonicalPath, req.query) : "";
+  const payloadHash = isMutating ? hashWriteRequest(body, req.method, req.fingerprintPath ?? canonicalPath, req.query) : "";
   const cost = route?.costPerCallUsd ?? 0;
   const day = utcDay(now);
 
@@ -444,7 +447,8 @@ export function createAgentGuard(config: AgentGuardConfig, store: Store): AgentG
     const rawTarget = String(req.url ?? "/");
     const rawPath = rawTarget.split("?", 1)[0];
     let canonicalPath: string;
-    try { canonicalPath = canonicalizePath(rawPath); }
+    let fingerprintPath: string;
+    try { canonicalPath = canonicalizePath(rawPath); fingerprintPath = normalizePathForForwarding(rawPath); }
     catch (error) { res.statusCode = 400; res.setHeader("content-type", "application/json; charset=utf-8"); res.end(JSON.stringify({ error: "invalid_path", message: (error as Error).message })); return; }
     const url = new URL(req.url ?? "/", "http://localhost");
     if (await handleInspection(req, res)) return;
@@ -477,6 +481,7 @@ export function createAgentGuard(config: AgentGuardConfig, store: Store): AgentG
     const decision = await evaluate({
       method: req.method ?? "GET",
       path: canonicalPath,
+      fingerprintPath,
       query: url.search,
       headers: req.headers ?? {},
       body,
