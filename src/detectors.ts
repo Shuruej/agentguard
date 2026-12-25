@@ -26,8 +26,20 @@ export class InvalidPathError extends Error {
   constructor(message: string) { super(message); this.name = "InvalidPathError"; }
 }
 
-/** Canonical path used identically for policy evaluation and upstream forwarding. */
+/**
+ * Canonical path for case-insensitive policy matching. Do not use this value
+ * for upstream forwarding: upstream identifiers may be case-sensitive.
+ */
 export function canonicalizePath(rawPath: string): string {
+  return normalizePath(rawPath, true);
+}
+
+/** Safely normalizes a request path while preserving the caller's path casing. */
+export function normalizePathForForwarding(rawPath: string): string {
+  return normalizePath(rawPath, false);
+}
+
+function normalizePath(rawPath: string, lowercase: boolean): string {
   if (typeof rawPath !== "string" || !rawPath.startsWith("/")) throw new InvalidPathError("Path must be an absolute URL path.");
   if (rawPath.includes("\\") || /%(?:2f|5c|00|3f|23)/i.test(rawPath)) throw new InvalidPathError("Encoded path separators, null bytes, and encoded query/fragment delimiters are not allowed.");
   let decoded: string;
@@ -40,10 +52,10 @@ export function canonicalizePath(rawPath: string): string {
   for (const segment of decoded.split("/")) {
     if (!segment || segment === ".") continue;
     if (segment === "..") { segments.pop(); continue; }
-    segments.push(segment);
+    segments.push(lowercase ? segment.toLowerCase() : segment);
   }
-  const normalized = ("/" + segments.join("/")).toLowerCase();
-  try { return encodeURI(normalized); }
+  // encodeURI escapes decoded segment content while preserving legal path delimiters.
+  try { return encodeURI("/" + segments.join("/")); }
   catch { throw new InvalidPathError("Path cannot be safely encoded for upstream forwarding."); }
 }
 

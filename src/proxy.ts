@@ -4,7 +4,7 @@ import { URL } from "node:url";
 import type { AgentGuardConfig } from "./config.js";
 import type { Store } from "./store.js";
 import { evaluateRequest, handleInspectionRequest, writeDecision, PayloadTooLargeError, isMcpRoute } from "./guard.js";
-import { canonicalizePath, InvalidPathError } from "./detectors.js";
+import { canonicalizePath, normalizePathForForwarding, InvalidPathError } from "./detectors.js";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_BUFFERED_BODY_BYTES = 64 * 1024 * 1024;
@@ -123,6 +123,7 @@ function forward(
   body: Buffer,
   config: AgentGuardConfig,
   canonicalPath: string,
+  forwardingPath: string,
   query: string,
   activeUpstreams: Set<http.ClientRequest>
 ): Promise<WriteOutcome> {
@@ -138,7 +139,7 @@ function forward(
     };
     const isHttps = target.protocol === "https:";
     const mod = isHttps ? https : http;
-    const path = joinPaths(target.pathname, canonicalPath) + query;
+    const path = joinPaths(target.pathname, forwardingPath) + query;
     const headers = filterRequestHeaders(req.headers);
     headers["host"] = target.host;
     if (body && body.length > 0) headers["content-length"] = String(body.length);
@@ -255,6 +256,7 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
     const rawPath = queryIndex >= 0 ? rawTarget.slice(0, queryIndex) : rawTarget;
     const query = queryIndex >= 0 ? rawTarget.slice(queryIndex) : "";
     const canonicalPath = canonicalizePath(rawPath);
+    const forwardingPath = normalizePathForForwarding(rawPath);
     const isMcpPath = isMcpRoute(canonicalPath, config);
     const contentEncoding = String(req.headers["content-encoding"] ?? "identity").trim().toLowerCase();
     if (isMcpPath && contentEncoding !== "identity") {
@@ -307,7 +309,7 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
 
       res.setHeader("x-agentguard-verdict", decision.verdict);
       res.setHeader("x-agentguard-reason", decision.reason);
-      const outcome = await forward(req, res, target, body, config, canonicalPath, query, activeUpstreams);
+      const outcome = await forward(req, res, target, body, config, canonicalPath, forwardingPath, query, activeUpstreams);
       if (decision.writeReservationId !== undefined) store.completeWrite(decision.writeReservationId, outcome);
     } finally {
       bodyResult.release();

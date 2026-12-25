@@ -14,6 +14,7 @@ Run `agentguard init` to create a safe starter file. It uses:
 - `listenPort: 8080` and `targetUrl: "http://127.0.0.1:3000"` as editable connection examples.
 - `dailyBudgetUsd: 5`, `windowSec: 60`, `maxSimilarCalls: 3`, `similarityThreshold: 0.8`, and `writeDedupWindowSec: 60` as starter control thresholds.
 - MCP HTTP handling enabled for `/mcp`.
+- `webhookAllowedOrigins: []`: no webhook destination is trusted until the operator adds an exact origin.
 - A fresh 256-bit inspection token generated for each new config.
 - `upstreamTimeoutMs: 30000`, `requestBodyIdleTimeoutMs: 15000`, `requestBodyTimeoutMs: 120000` and `dbPath: "./agentguard.db"`.
 
@@ -34,6 +35,7 @@ All supported settings are edited in `agentguard.config.json`. Unknown keys and 
 | `agentIdHeader` | `x-agent-id` | Header used to associate requests with an agent identity. Credential and reserved transport headers are rejected. |
 | `listenHost` | `127.0.0.1` | Listener interface. Non-loopback listeners require an inspection token of at least 32 characters. |
 | `listenPort` | `8080` | Local proxy port. |
+| `webhookAllowedOrigins` | `[]` | Exact HTTP(S) origins permitted for route validation webhooks, including port when non-default. No wildcard or path entries. |
 
 ### Budgets, rate and repeated actions
 
@@ -65,6 +67,7 @@ Example:
   "targetUrl": "http://127.0.0.1:3000",
   "defaultPolicy": "deny",
   "verifiedKeys": ["replace-with-a-real-key"],
+  "webhookAllowedOrigins": ["https://validator.example.com"],
   "dailyBudgetUsd": 10,
   "windowSec": 60,
   "maxSimilarCalls": 5,
@@ -110,7 +113,7 @@ Example:
 - Use `enforce` after reviewing the observed events and adding explicit route rules.
 - Prefer route-specific rate and cost values where workloads differ significantly.
 - Semantic-loop detection is on by default for safe/read methods. Mutating routes use duplicate-write protection and rate limits by default; enable `semanticLoopDetection` only when similar-but-not-identical writes are actually unsafe for that route.
-- Use a trusted webhook only when route-specific external validation is needed. Webhook failures are fail-closed; redirects are rejected.
+- Use a trusted webhook only when route-specific external validation is needed. Its exact origin must be in `webhookAllowedOrigins`; DNS answers that include private, loopback, link-local or special-use IPs are rejected, and the validated IP is pinned for the request. Redirects are rejected and response bodies are capped at 64 KiB. A literal private IP may be used only when the operator explicitly allowlists that exact origin for a controlled private deployment.
 - Keep the listener on loopback or a private interface. If binding publicly, configure a strong inspection token and block inspection paths at the edge proxy.
 - The standalone proxy's request-body caps are fixed safety limits (10 MiB per body, 64 MiB aggregate buffered bodies, 32 concurrent readers). Stalled bodies are released after `requestBodyIdleTimeoutMs`; no body may occupy a reader beyond `requestBodyTimeoutMs`. Middleware users must configure equivalent host body-parser size, concurrency and timeout limits.
 - Shutdown drains active requests for up to 30 seconds. If the grace period expires, upstream and client sockets are closed; any in-flight write whose outcome cannot be confirmed remains `uncertain` and must be reconciled before retrying.
@@ -118,6 +121,14 @@ Example:
 - Settled daily-spend ledger rows are retained for 90 days; rows referenced by pending or uncertain writes are retained until those writes are reconciled.
 - HTTP write deduplication is intentionally protective: pending and uncertain writes are not expired automatically. Use `agentguard writes` to inspect unresolved reservations. After checking the upstream system and confirming the original request is no longer in flight, use `agentguard reconcile --id <write-id> --outcome committed --confirm-upstream-checked` if the side effect occurred, or `--outcome released --confirm-upstream-checked` only if it definitely did not. Releasing a reservation also refunds its recorded budget and route-rate slot. Older reservations created before the reconciliation metadata migration may not have enough information for automatic refunds.
 - Direct shell, filesystem, browser, database, stdio MCP and network traffic that bypasses the proxy/middleware is outside AgentGuard's enforcement boundary.
+
+## Webhook egress policy
+
+Webhook validation is fail-closed. Add only the exact trusted origin, such as `https://validator.example.com` or `http://127.0.0.1:4100`, to `webhookAllowedOrigins`. A route's `webhookUrl` must use one of those origins. The allowlist does not accept wildcards, credentials, URL paths, query strings or fragments.
+
+For DNS hostnames, AgentGuard resolves all A/AAAA answers, rejects the hostname if any answer is non-public or special-use, and pins one of the validated addresses into the HTTP(S) connection so a second DNS lookup cannot switch the destination. TLS certificate and hostname verification remain enabled. Redirects are not followed. The validator response body is limited to 64 KiB.
+
+An explicitly allowlisted literal private IP is an intentional operator exception for a controlled internal validator. Keep such entries narrow and static. This is not a substitute for host/container firewall egress controls.
 
 ## Why did AgentGuard allow or block this request?
 

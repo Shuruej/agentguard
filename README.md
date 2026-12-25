@@ -4,6 +4,21 @@
 
 AgentGuard is a free, open-source, self-hosted HTTP reverse proxy and Node.js middleware for independent AI-agent developers and small AI automation teams. It sits between an agent and the APIs or HTTP-based MCP servers it uses, applying deterministic controls against repeated actions, runaway request volume, uncontrolled daily spend, and invalid requests. Enforcement does not depend on an LLM.
 
+## Try it quickly
+
+```bash
+git clone --branch hardening/rc3 https://github.com/Shuruej/agentguard.git
+cd agentguard
+npm ci
+npm run build
+node dist/cli.js version
+# agentguard 1.0.0-rc.3
+node dist/cli.js init --config agentguard.config.json
+node dist/cli.js doctor --config agentguard.config.json
+```
+
+Start in `observe` mode, add your real routes and verified keys, then review `would_block` events before enabling enforcement. A runnable Streamable HTTP MCP server example is in [`examples/express-mcp-server.mjs`](examples/express-mcp-server.mjs).
+
 > **Current branch:** `hardening/rc3` (unreleased) | **Latest tag:** `v1.0.0-rc.2` | **License:** MIT | **Status:** seeking independent developer testing
 
 This is an early release candidate, not a security-certified product. The unreleased RC3 hardening pass addresses review findings across identity binding, Unicode and lossless request fingerprints, fail-closed route defaults, webhook request representation, strict configuration validation, path normalization, inspection access and request-body resource limits. It also adds soak and transport smoke tests. Independent security review is still needed. See [Changelog](CHANGELOG.md) for release-candidate changes.
@@ -14,7 +29,7 @@ Drop AgentGuard in front of **any backend/API or HTTP MCP server**:
 - **Importable Node.js middleware:** `createAgentGuard(config, store).middleware`
 
 No Docker, Redis, or cloud account is required. State is persisted in a local
-SQLite database using the `better-sqlite3` runtime driver through a `Store` interface. WAL commits use SQLite `synchronous=FULL` so write reservations are durable before upstream requests are sent.
+SQLite database using the pinned `better-sqlite3` native runtime driver through a `Store` interface. The native driver adds an install-time binary, but avoids Node's experimental built-in SQLite API. WAL commits use SQLite `synchronous=FULL` so write reservations are durable before upstream requests are sent.
 
 ---
 
@@ -25,14 +40,14 @@ SQLite database using the `better-sqlite3` runtime driver through a `Store` inte
 | Modes | `observe` logs `would_block` and lets traffic pass; `enforce` blocks with HTTP status and headers |
 | Identity tagging | `verified_agent`, `unverified_agent`, `unverified_bot`, `human`; conflicting `Authorization` and `x-api-key` credentials are rejected with HTTP 400; verified `x-agent-id` values are scoped to the API-key hash |
 | MCP lifecycle handling | JSON-RPC lifecycle methods are exempt from route rate limits only on recognized MCP routes; ordinary REST routes cannot obtain this exemption by sending MCP-shaped JSON. Batch arrays are rejected on MCP routes; MCP requests require UTF-8 JSON and reject non-identity `Content-Encoding` with HTTP 415 |
-| Canonical paths | Policy matching and upstream forwarding use the same normalized path: percent-decoded, lowercase, duplicate slashes collapsed, dot segments resolved, and trailing slash removed. Encoded separators and ambiguous control/delimiter bytes are rejected with HTTP 400. |
+| Canonical paths | Policy matching uses a lowercase canonical path; upstream forwarding uses the same traversal-safe decoding, separator and dot-segment normalization while preserving caller path casing. Encoded separators and ambiguous control/delimiter bytes are rejected with HTTP 400. |
 | Unmatched routes | `defaultPolicy: "allow" | "deny"`; generated configuration defaults to `deny`. Configurations that omit the field retain `allow` for backward compatibility, and `agentguard doctor` warns. |
 | Semantic loop detection | Sliding-window Jaccard similarity on safe/read requests by default; mutating routes can opt in with `semanticLoopDetection: true` when similar-but-not-identical writes indicate a loop. It is off by default on writes to avoid flagging legitimate bulk operations. |
 | Duplicate write guard | Tracks writes as `pending`, `committed`, `released`, or `uncertain`; blocks active duplicates with `409`. A completed upstream `2xx` commits, a `4xx` releases, and a `5xx`/timeout/socket error remains uncertain. |
 | Idempotency-Key | Does not disable duplicate protection. The key is scoped to principal + route + payload; reusing a key with a different payload returns `422 idempotency_key_conflict`. |
 | Per-route caps and daily budget | Route rate limits and a SQLite-persisted daily budget limit |
 | Reverse-proxy request-body resource limits | 10 MiB per body, 64 MiB aggregate buffered bodies and 32 concurrent body reads; stalled bodies time out and release capacity; excess in-flight load receives HTTP 503 with Retry-After |
-| Validation hooks | Route-level `block` or fail-closed webhook validation; webhook receives filtered headers, query, content type, parsed JSON (when available), raw UTF-8 text and base64 raw bytes, and must return `2xx` with `{ "allow": true }` |
+| Validation hooks | Route-level `block` or fail-closed webhook validation. Webhook origins must be explicitly allowlisted; DNS names resolving to non-public IPs are rejected and validated DNS addresses are pinned. Redirects are rejected and validator responses are capped at 64 KiB. |
 | Inspection endpoints | `GET /__agentguard/health`, `/stats`, and `/events?limit=50`; requires `inspectionToken` from every client; without a configured token, inspection endpoints return 401. The token is compared in constant time and never forwarded upstream. Do not expose inspection routes through a public edge proxy. |
 
 ---
@@ -41,7 +56,20 @@ SQLite database using the `better-sqlite3` runtime driver through a `Store` inte
 
 The generated starter configuration is deliberately non-disruptive: `mode` starts as `observe`, unmatched routes use `defaultPolicy: "deny"`, `routes` and `verifiedKeys` start empty, and MCP HTTP handling is enabled for `/mcp`. Observe mode records `would_block` decisions but does not enforce ordinary policy violations. Add explicit route rules and verified API keys, run `agentguard doctor`, inspect the decisions, then switch to `mode: "enforce"` when the policy matches your application. Protocol-invalid MCP requests and conflicting credentials remain hard errors.
 
-Every supported setting can be overridden in the JSON config. Global defaults cover the general budget, rate window, semantic-loop threshold, write-deduplication window, listener, upstream timeout, database path and MCP paths. Route-level settings override the global rate window and add per-route request limits, costs and validation. Unknown keys and invalid values are rejected instead of silently ignored. See [Configuration reference](CONFIGURATION.md) for the beginner, custom and advanced configuration levels, supported fields, defaults and decision explanations.
+Every supported setting can be overridden in the JSON config. Global defaults cover the general budget, rate window, semantic-loop threshold, write-deduplication window, listener, upstream timeout, database path, MCP paths and `webhookAllowedOrigins`. Webhook validation requires an exact scheme/host/port origin in that allowlist. Route-level settings override the global rate window and add per-route request limits, costs and validation. Unknown keys and invalid values are rejected instead of silently ignored. See [Configuration reference](CONFIGURATION.md) for the beginner, custom and advanced configuration levels, supported fields, defaults and decision explanations.
+
+## MCP server example
+
+The repository includes a small Express/Streamable HTTP server that runs behind the standalone AgentGuard proxy. Install its example-only dependencies, set an API key, and start it:
+
+```bash
+npm ci
+npm run build
+# Set AGENTGUARD_API_KEY to a non-production test key
+node examples/express-mcp-server.mjs
+```
+
+The example listens on `http://127.0.0.1:8080/mcp` and protects the backend MCP server on port `3001`. Configure your MCP client to use that URL and send the same `x-api-key` header. It starts in `observe` mode; switch to `enforce` only after checking the example policy.
 
 ## Install, build and test
 
@@ -127,13 +155,13 @@ An `Idempotency-Key` is recorded alongside the principal, route and payload hash
 
 ## Path normalization
 
-AgentGuard canonicalizes the incoming path once and uses that exact canonical path for both route policy evaluation and upstream forwarding. Canonicalization lowercases paths, safely decodes and URI-re-encodes percent-encoding, collapses repeated slashes, resolves POSIX dot segments and removes trailing slashes except for the root path. Encoded slash/backslash, null bytes, encoded query/fragment delimiters, nested/double-encoded reserved delimiters and malformed percent-encoding are rejected. Configure route paths in lowercase. This deliberately makes path matching case-insensitive and can change behavior for case-sensitive upstream applications; test route compatibility before deployment.
+AgentGuard maintains two path representations. Policy matching uses a lowercase canonical path so route controls behave consistently. Upstream forwarding uses a separate normalized path that preserves the caller's path casing, which matters for case-sensitive resource IDs and routes. Both representations safely decode and re-encode percent-encoding, collapse repeated slashes, resolve POSIX dot segments and remove trailing slashes except for the root path. Encoded slash/backslash, null bytes, encoded query/fragment delimiters, nested/double-encoded reserved delimiters and malformed percent-encoding are rejected. Configure route paths in lowercase; upstream paths retain their original case.
 
 JSON-RPC batch arrays are not supported on MCP routes. Send one JSON-RPC request per HTTP request. MCP routes reject compressed request bodies and require valid UTF-8 JSON. A UTF-8 BOM is accepted for parsing; UTF-16 and malformed JSON bodies are rejected. Paths containing an mcp segment are treated as MCP routes.
 
 ## Transport and deployment
 
-The built-in listener accepts HTTP/1.1 only. It does not terminate TLS or serve HTTP/2, and it does not negotiate HTTP/2 with upstreams. Put AgentGuard behind a maintained TLS/HTTP/2 edge proxy such as Caddy, Nginx or Envoy; bind AgentGuard to loopback or a private interface and block public access to `__agentguard` inspection paths. A starting Caddy configuration is in `deploy/Caddyfile.example`. AgentGuard can forward to `http://` or `https://` upstreams using HTTP/1.1 and Node.js certificate verification.
+The built-in listener accepts HTTP/1.1 only. It does not terminate TLS or serve HTTP/2, and it does not negotiate HTTP/2 with upstreams. Put AgentGuard behind a maintained TLS/HTTP/2 edge proxy such as Caddy, Nginx or Envoy; bind AgentGuard to loopback or a private interface and block public access to `__agentguard` inspection paths. A starting Caddy configuration is in `deploy/Caddyfile.example`. AgentGuard forwards upstream responses as streams, including `text/event-stream` responses; the automated suite includes a first-event latency and multi-event SSE regression. AgentGuard can forward to `http://` or `https://` upstreams using HTTP/1.1 and Node.js certificate verification.
 
 Run the 10-minute memory/latency soak with `npm run test:soak`; it then adds a 60-second idle/GC drain to measure retained memory. For an actual deployed TLS/HTTP2 edge, set `AGENTGUARD_EDGE_URL` and run `npm run test:edge` (set `AGENTGUARD_EDGE_API_PATH` if your health route differs). For a trusted HTTPS upstream, set `AGENTGUARD_HTTPS_UPSTREAM_URL` and run `npm run test:https-upstream`. Set `AGENTGUARD_SOAK_MS` and `AGENTGUARD_SOAK_CONCURRENCY` to adjust duration and concurrency. PowerShell examples are in [Contributing](CONTRIBUTING.md). These tests check memory growth and health-endpoint latency; they are not a substitute for a multi-day production soak or real deployment testing through your chosen TLS edge proxy.
 
@@ -169,9 +197,9 @@ replacement for least-privilege credentials or authorization in the backend.
 Validation hooks are configured per route. A custom webhook can inspect an MCP
 JSON-RPC body and apply tool-specific decisions; per-tool policy logic must be implemented in the configured webhook. The webhook receives the raw request body (including base64 bytes) and query string, so only send it to a destination you trust to process that data.
 
-Webhook redirects are rejected. Administrators must still configure webhook
-destinations they trust and apply appropriate outbound network restrictions;
-redirect blocking alone is not a complete SSRF or egress-control solution.
+Webhook destinations must appear in the global `webhookAllowedOrigins` list as exact origins, for example `https://validator.example.com` or `http://127.0.0.1:4100`. Wildcards, paths, credentials and query strings are not accepted in the allowlist entries. AgentGuard resolves DNS names, rejects non-public/special-use answers, and pins a validated address for the actual request to reduce DNS-rebinding risk. Redirects are rejected, and webhook response bodies are limited to 64 KiB.
+
+An explicitly allowlisted literal private IP is an operator-approved exception intended for controlled local/private deployments. Do not add arbitrary private addresses or user-controlled destinations. Prefer a dedicated validator hostname with a public address, and use host/container/firewall egress rules as a second layer.
 
 The configured upstream receives the request headers that AgentGuard forwards.
 Treat upstreams and credentials accordingly.

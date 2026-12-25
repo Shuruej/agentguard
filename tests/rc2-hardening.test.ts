@@ -25,7 +25,7 @@ function config(targetPort: number, routes: AgentGuardConfig["routes"], override
     mode: "enforce", targetUrl: `http://127.0.0.1:${targetPort}`, listenPort: 0, listenHost: "127.0.0.1",
     verifiedKeys: [KEY], defaultPolicy: "allow", dailyBudgetUsd: 100, windowSec: 60,
     maxSimilarCalls: 1000, similarityThreshold: 1, writeDedupWindowSec: 60, routes,
-    mcp: { enabled: true }, dbPath: ":memory:", upstreamTimeoutMs: 3000, ...overrides
+    mcp: { enabled: true }, webhookAllowedOrigins: overrides.webhookAllowedOrigins ?? (routes ?? []).flatMap((route) => { try { return route.validation?.webhookUrl ? [new URL(route.validation.webhookUrl).origin] : []; } catch { return []; } }), dbPath: ":memory:", upstreamTimeoutMs: 3000, ...overrides
   };
 }
 function request(port: number, path: string, body: unknown, headers: Record<string,string> = {}): Promise<{status:number;body:string}> {
@@ -83,13 +83,13 @@ describe("AgentGuard RC2 P0/P1 hardening",()=>{
     }finally{await proxy.close();}
   });
 
-  it("forwards only the same canonical path that policy matching evaluated",async()=>{
+  it("forwards the same safely normalized path while preserving caller casing",async()=>{
     let seen="";
     const target=createServer((req,res)=>{seen=req.url??"";req.resume();res.end("ok");});servers.push(target);const targetPort=await listen(target);
     const {proxy,port}=await proxyFor(targetPort,[{path:"/api/safe/item",method:"POST"}]);
     try{
       const result=await request(port,"/API//SAFE/./ITEM/",{ok:true});
-      expect(result.status).toBe(200);expect(seen).toBe("/api/safe/item");
+      expect(result.status).toBe(200);expect(seen).toBe("/API/SAFE/ITEM");
     }finally{await proxy.close();}
   });
 

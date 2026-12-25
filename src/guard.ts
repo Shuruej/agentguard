@@ -276,7 +276,7 @@ export async function evaluateRequest(
       contentType: contentType ?? "",
       query: req.query,
       ts: now
-    });
+    }, config.webhookAllowedOrigins ?? []);
     if (!result.allow) {
       violation = {
         reason: "validation_rejected",

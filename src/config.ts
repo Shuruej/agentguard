@@ -34,6 +34,7 @@ export interface AgentGuardConfig {
   writeDedupWindowSec?: number;
   routes?: RouteConfig[];
   mcp?: { enabled?: boolean; paths?: string[] };
+  webhookAllowedOrigins?: string[];
   inspectionToken?: string;
   dbPath?: string;
   upstreamTimeoutMs?: number;
@@ -57,6 +58,7 @@ export function defaultConfig(): AgentGuardConfig {
     writeDedupWindowSec: 60,
     routes: [],
     mcp: { enabled: true, paths: ["/mcp"] },
+    webhookAllowedOrigins: [],
     inspectionToken: randomBytes(32).toString("hex"),
     dbPath: "./agentguard.db",
     upstreamTimeoutMs: 30000,
@@ -78,7 +80,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
   if (!isRecord(raw)) throw new Error("config must be a JSON object");
   const r = raw;
   const errors: string[] = [];
-  rejectUnknownKeys(r, ["mode","targetUrl","defaultPolicy","listenPort","listenHost","verifiedKeys","agentIdHeader","dailyBudgetUsd","windowSec","maxSimilarCalls","similarityThreshold","writeDedupWindowSec","routes","mcp","inspectionToken","dbPath","upstreamTimeoutMs","requestBodyIdleTimeoutMs","requestBodyTimeoutMs"], "", errors);
+  rejectUnknownKeys(r, ["mode","targetUrl","defaultPolicy","listenPort","listenHost","verifiedKeys","agentIdHeader","dailyBudgetUsd","windowSec","maxSimilarCalls","similarityThreshold","writeDedupWindowSec","routes","mcp","webhookAllowedOrigins","inspectionToken","dbPath","upstreamTimeoutMs","requestBodyIdleTimeoutMs","requestBodyTimeoutMs"], "", errors);
 
   const mode = r.mode;
   if (r.defaultPolicy !== undefined && r.defaultPolicy !== "allow" && r.defaultPolicy !== "deny") errors.push('defaultPolicy must be "allow" or "deny"');
@@ -135,6 +137,24 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
   if (!loopbackHost && !(typeof r.inspectionToken === "string" && r.inspectionToken.length >= 32)) errors.push("inspectionToken must contain at least 32 characters when listenHost is not loopback");
   if (r.dbPath !== undefined && typeof r.dbPath !== "string") errors.push("dbPath must be a string");
   if (r.inspectionToken !== undefined && typeof r.inspectionToken !== "string") errors.push("inspectionToken must be a string");
+
+  const webhookAllowedOrigins: string[] = [];
+  if (r.webhookAllowedOrigins !== undefined) {
+    if (!Array.isArray(r.webhookAllowedOrigins) || r.webhookAllowedOrigins.some((origin) => typeof origin !== "string" || origin.trim().length === 0)) {
+      errors.push("webhookAllowedOrigins must be an array of exact http(s) origins");
+    } else {
+      for (const origin of r.webhookAllowedOrigins as string[]) {
+        try {
+          const parsed = new URL(origin);
+          if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash || origin !== parsed.origin) {
+            errors.push("webhookAllowedOrigins entries must be exact origins (scheme + host + optional port), without paths, credentials, query or fragment");
+          } else if (webhookAllowedOrigins.includes(parsed.origin)) {
+            errors.push("webhookAllowedOrigins must not contain duplicates");
+          } else webhookAllowedOrigins.push(parsed.origin);
+        } catch { errors.push("webhookAllowedOrigins entries must be valid exact http(s) origins"); }
+      }
+    }
+  }
 
   if (r.verifiedKeys !== undefined) {
     if (!Array.isArray(r.verifiedKeys) || r.verifiedKeys.some((k) => typeof k !== "string" || k.trim().length === 0)) {
@@ -193,7 +213,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
               errors.push(`routes[${i}].validation.webhookUrl is required for action "webhook"`);
             }
             if (vv.action === "webhook" && typeof vv.webhookUrl === "string") {
-              try { const webhook = new URL(vv.webhookUrl); if (webhook.protocol !== "http:" && webhook.protocol !== "https:") errors.push("routes[" + i + "].validation.webhookUrl must use http:// or https://"); }
+              try { const webhook = new URL(vv.webhookUrl); if (webhook.protocol !== "http:" && webhook.protocol !== "https:") errors.push("routes[" + i + "].validation.webhookUrl must use http:// or https://"); if (webhook.username || webhook.password || webhook.hash) errors.push("routes[" + i + "].validation.webhookUrl must not contain credentials or a fragment"); if (!webhookAllowedOrigins.includes(webhook.origin)) errors.push("routes[" + i + "].validation.webhookUrl origin must be listed in webhookAllowedOrigins"); }
               catch { errors.push("routes[" + i + "].validation.webhookUrl must be a valid URL"); }
             }
             if (vv.timeoutMs !== undefined && (typeof vv.timeoutMs !== "number" || !Number.isInteger(vv.timeoutMs) || vv.timeoutMs < 1 || vv.timeoutMs > 30000)) {
@@ -268,6 +288,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     writeDedupWindowSec: typeof r.writeDedupWindowSec === "number" ? r.writeDedupWindowSec : 60,
     routes,
     mcp: { enabled: mcpEnabled, paths: mcpPaths },
+    webhookAllowedOrigins,
     inspectionToken: typeof r.inspectionToken === "string" ? r.inspectionToken : undefined,
     dbPath: typeof r.dbPath === "string" ? r.dbPath : "./agentguard.db",
     upstreamTimeoutMs: typeof r.upstreamTimeoutMs === "number" ? r.upstreamTimeoutMs : 30000,

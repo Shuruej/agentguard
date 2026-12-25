@@ -87,6 +87,7 @@ const config = {
   listenHost: "127.0.0.1",
   listenPort: 0,
   verifiedKeys: ["real-mcp-sdk-test-key"],
+  webhookAllowedOrigins: [`http://127.0.0.1:${webhookPort}`],
   agentIdHeader: "x-agent-id",
   dailyBudgetUsd: 10,
   windowSec: 60,

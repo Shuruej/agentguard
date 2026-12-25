@@ -81,3 +81,45 @@ A legitimate bulk-update scenario using different customer IDs but otherwise sim
 The reproduced local defects above have regression coverage, the declared minimum runtime is verified, and the local Caddy TLS/HTTP2 edge integration passes. This is a substantially stronger RC3 candidate, but it is **not yet justified to call it a fully production-ready v1.0.0** until the public edge, independent review, external developer validation and production-like soak/recovery checks are complete.
 
 No commits, pushes, tags, npm publish or public release were performed.
+
+---
+
+## RC3 follow-up addendum — 2026-12-26
+
+The earlier report above records the previous RC3 baseline. The following fixes and verification were completed locally after that snapshot.
+
+### Additional remediations
+
+- **Case-sensitive upstream compatibility:** Split path handling into a lowercase canonical representation for policy matching and a separate traversal-safe upstream representation that preserves original path casing. Encoded separators, control/delimiter bytes, malformed encodings and nested/double-encoded reserved delimiters remain rejected. Added unit and end-to-end regressions proving /API/CUSTOMERS/ABC123 matches a case-insensitive route while the upstream receives the exact caller case.
+- **Webhook origin and egress policy:** Added global webhookAllowedOrigins, requiring exact HTTP(S) origins with no wildcard/path/credentials/query/fragment. Webhook routes cannot use an origin not explicitly listed. DNS names are resolved before each request; if any resolved address is private, loopback, link-local or special-use, the webhook is rejected. A validated DNS address is pinned into the socket connection to avoid a second DNS lookup switching the destination. TLS certificate and hostname checks remain enabled. Redirects remain rejected, and the response body is capped at 64 KiB. A literal IP, including a private literal IP, can be used only when the operator explicitly allowlists that exact origin for a controlled private deployment; host/container egress filtering remains a second layer.
+- **SSE streaming:** Added an end-to-end Server-Sent Events regression proving the first event arrives before the upstream completes, response headers are preserved, and later events are streamed without buffering.
+- **Developer onboarding:** Added a runnable Express + official Streamable HTTP MCP server example on localhost, a prominent repository quick-start, and updated path/webhook/security documentation.
+- **Repository hygiene:** Moved historical QA and RC2 verification artifacts into docs/reports/ and added a report index. Root-level project files are now intended for developer onboarding and active docs.
+
+### Follow-up verification on local Windows workstation
+
+- TypeScript build: passed on Node.js 22.13.0 and 24.15.0.
+- Automated suite: **80/80 passed** on Node.js 22.13.0 and **80/80 passed** on Node.js 24.15.0 (4 test files).
+- Official MCP SDK Streamable HTTP end-to-end: passed on both runtimes. Tool discovery and permitted calls succeeded, duplicate writes were blocked, distinct arguments remained allowed, and the restricted operation was denied by the validator.
+- HTTPS upstream smoke: https://example.com/ returned HTTP 200 with TLS certificate verification enabled on both runtimes.
+- npm audit and npm audit --omit=dev: zero vulnerabilities on both runtimes.
+- npm pack --dry-run: passed; 23 npm package files listed.
+- git diff --check: passed. Git printed only expected LF/CRLF working-copy normalization warnings.
+
+### Current state and remaining release gates
+
+The follow-up work is **local and uncommitted** on hardening/rc3; it has not yet been pushed. The prior successful GitHub CI run validates the previous pushed commit, not this follow-up change set. A fresh CI run must pass after the follow-up commit is published.
+
+The local egress regression covers a loopback DNS name and origin allowlisting; actual resolver behavior, TLS pinning and edge-firewall behavior should still be tested in the target deployment environment. The runnable MCP example has source and syntax/build checks; external developer experience has not yet been independently evaluated.
+
+The repository currently has RC1 and RC2 git tags but gh release list returns no GitHub Releases. No RC3 release, stable v1.0.0 tag or npm publication has been created.
+
+Still required before describing v1.0.0 as production-ready:
+
+1. Push this follow-up set and obtain a green GitHub Actions run on the new commit.
+2. Complete an independent security review (Claude's final review remains outstanding).
+3. Validate the configured public Caddy hostname, TLS, HTTP/2, DNS, firewall and inspection-path blocking in the actual deployment.
+4. Obtain feedback from at least one external AI-agent developer, including route matching, retries, bulk writes, SSE and webhook configuration/false-positive behavior.
+5. Perform a multi-day production-like soak and operational write-reconciliation exercise on the intended host.
+
+**Release decision:** the local RC3 candidate is materially stronger and its expanded local runtime test matrix is green. It is not yet a verified public release or production-ready v1.0.0. No stable release should be cut before the remaining gates above are closed.

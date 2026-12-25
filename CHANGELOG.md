@@ -4,6 +4,10 @@ All notable AgentGuard changes are recorded here. This project is currently in r
 
 ## 1.0.0-rc.3 - unreleased
 
+- Preserved path casing on upstream forwarding while keeping case-insensitive canonical policy matching.
+- Added exact-origin webhook allowlisting, public-DNS validation with pinned addresses, redirect rejection and a 64 KiB response cap.
+- Added Server-Sent Events streaming regression coverage and a runnable Streamable HTTP MCP server example.
+- Moved historical QA snapshots into `docs/reports/` with an index.
 - Added configurable request-body idle and absolute deadlines, plus bounded aggregate body buffering and concurrent body readers.
 - Restricted MCP lifecycle exemptions to recognized MCP routes and hardened JSON-RPC parsing, batch handling and duplicate fingerprints.
 - Added strict configuration validation, safer generated starter defaults, Windows BOM support and route-level semantic-loop overrides.

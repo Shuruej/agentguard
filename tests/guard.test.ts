@@ -32,6 +32,7 @@ function baseConfig(overrides: Partial<AgentGuardConfig> = {}): AgentGuardConfig
     writeDedupWindowSec: 60,
     routes: [],
     mcp: { enabled: true },
+    webhookAllowedOrigins: overrides.webhookAllowedOrigins ?? (overrides.routes ?? []).flatMap((route) => { try { return route.validation?.webhookUrl ? [new URL(route.validation.webhookUrl).origin] : []; } catch { return []; } }),
     dbPath: ":memory:",
     upstreamTimeoutMs: 5000,
     ...overrides
@@ -301,6 +302,73 @@ describe("observe mode & validation webhooks", () => {
 });
 
 describe("middleware & end-to-end reverse proxy", () => {
+  it("matches routes case-insensitively but forwards case-sensitive identifiers unchanged", async () => {
+    let upstreamPath = "";
+    const upstream = createServer((req, res) => { upstreamPath = req.url ?? ""; req.resume(); res.end("ok"); });
+    servers.push(upstream);
+    const upstreamPort = await listen(upstream);
+    const proxy = createProxyServer(baseConfig({
+      targetUrl: "http://127.0.0.1:" + upstreamPort,
+      routes: [{ path: "/api/customers/*", method: "GET", maxPerWindow: 1, windowSec: 60 }]
+    }), newStore());
+    const address = await proxy.listen();
+    try {
+      const first = await new Promise<number>((resolve, reject) => {
+        const req = httpRequest({ hostname: "127.0.0.1", port: address.port, path: "/API/CUSTOMERS/ABC123?expand=OrderItems", headers: { "x-api-key": VERIFIED_KEY } }, (res) => { res.resume(); res.on("end", () => resolve(res.statusCode ?? 0)); });
+        req.on("error", reject); req.end();
+      });
+      expect(first).toBe(200);
+      expect(upstreamPath).toBe("/API/CUSTOMERS/ABC123?expand=OrderItems");
+      const second = await new Promise<number>((resolve, reject) => {
+        const req = httpRequest({ hostname: "127.0.0.1", port: address.port, path: "/api/customers/second", headers: { "x-api-key": VERIFIED_KEY } }, (res) => { res.resume(); res.on("end", () => resolve(res.statusCode ?? 0)); });
+        req.on("error", reject); req.end();
+      });
+      expect(second).toBe(429);
+    } finally { await proxy.close(); }
+  });
+
+  it("streams Server-Sent Events without buffering the upstream response", async () => {
+    const upstream = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-accel-buffering": "no" });
+      res.flushHeaders();
+      res.write("event: ready\ndata: first\n\n");
+      const timer = setTimeout(() => { res.write("event: update\ndata: second\n\n"); res.end(); }, 250);
+      res.on("close", () => clearTimeout(timer));
+    });
+    servers.push(upstream);
+    const upstreamPort = await listen(upstream);
+    const proxy = createProxyServer(baseConfig({ targetUrl: "http://127.0.0.1:" + upstreamPort }), newStore());
+    const address = await proxy.listen();
+    try {
+      let firstByteAt = 0;
+      const started = performance.now();
+      let resolveFirst!: (value: { headers: import("node:http").IncomingHttpHeaders; firstChunk: string }) => void;
+      const firstChunk = new Promise<{ headers: import("node:http").IncomingHttpHeaders; firstChunk: string }>((resolve) => { resolveFirst = resolve; });
+      const completed = new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = httpRequest({ hostname: "127.0.0.1", port: address.port, path: "/events" }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => {
+            chunks.push(chunk);
+            if (!firstByteAt) { firstByteAt = performance.now(); resolveFirst({ headers: res.headers, firstChunk: chunk.toString("utf8") }); }
+          });
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+          res.on("error", reject);
+        });
+        req.on("error", reject); req.end();
+      });
+      const first = await firstChunk;
+      expect(performance.now() - started).toBeLessThan(200);
+      expect(first.headers["content-type"]).toContain("text/event-stream");
+      expect(first.headers["content-length"]).toBeUndefined();
+      expect(first.firstChunk).toContain("data: first");
+      const final = await completed;
+      expect(final.status).toBe(200);
+      expect(final.body).toContain("event: ready\ndata: first");
+      expect(final.body).toContain("event: update\ndata: second");
+      expect(firstByteAt).toBeGreaterThan(0);
+    } finally { await proxy.close(); }
+  });
+
   it("works with Express 5 body parsers while preserving the exact original bytes", async () => {
     let captured: Record<string, unknown> = {};
     const webhook = createServer((req, res) => { const chunks: Buffer[] = []; req.on("data", (c: Buffer) => chunks.push(c)); req.on("end", () => { captured = JSON.parse(Buffer.concat(chunks).toString("utf8")); res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ allow: true })); }); });

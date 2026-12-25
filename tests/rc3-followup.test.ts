@@ -7,7 +7,7 @@ import net from "node:net";
 import tls from "node:tls";
 import type { AddressInfo } from "node:net";
 import { createSqliteStore, type Store } from "../src/store.js";
-import { hashPayload, parseBody, tokenizePayload, jaccard, canonicalizePath } from "../src/detectors.js";
+import { hashPayload, parseBody, tokenizePayload, jaccard, canonicalizePath, normalizePathForForwarding } from "../src/detectors.js";
 import { validateConfig, defaultConfig, loadConfig, type AgentGuardConfig } from "../src/config.js";
 import { runValidation } from "../src/validators.js";
 import { createProxyServer } from "../src/proxy.js";
@@ -18,7 +18,7 @@ const listen=(s:Server)=>new Promise<number>(resolve=>s.listen(0,"127.0.0.1",()=
 const newStore=()=>{const s=createSqliteStore(":memory:");stores.push(s);return s;};
 afterEach(async()=>{for(const s of stores.splice(0)){try{s.close();}catch{}}await Promise.all(servers.splice(0).map(s=>new Promise<void>(resolve=>{if(!s.listening)return resolve();(s as any).closeAllConnections?.();s.close(()=>resolve());})));});
 
-const base=(extra:Partial<AgentGuardConfig>={})=>({mode:"enforce" as const,targetUrl:"http://127.0.0.1:1",listenPort:8080,listenHost:"127.0.0.1",verifiedKeys:["test-key"],defaultPolicy:"allow" as const,routes:[],mcp:{enabled:true},dbPath:":memory:",...extra});
+const base=(extra:Partial<AgentGuardConfig>={})=>({mode:"enforce" as const,targetUrl:"http://127.0.0.1:1",listenPort:8080,listenHost:"127.0.0.1",verifiedKeys:["test-key"],defaultPolicy:"allow" as const,routes:[],mcp:{enabled:true},webhookAllowedOrigins:(extra.routes??[]).flatMap(route=>{try{return route.validation?.webhookUrl?[new URL(route.validation.webhookUrl).origin]:[];}catch{return [];}}),dbPath:":memory:",...extra});
 
 describe("RC3 remaining review findings",()=>{
   it("loads UTF-8 JSON configuration files with a Windows BOM",()=>{
@@ -58,6 +58,9 @@ describe("RC3 remaining review findings",()=>{
     expect(jaccard([],[])).toBe(0);expect(jaccard(arabic,tokenizePayload(parseBody(Buffer.from(JSON.stringify({text:arabicText})),"application/json")))).toBe(1);
   });
   it("preserves literal percent escapes and rejects double-encoded traversal delimiters",()=>{
+    expect(canonicalizePath("/API/Customers/ABC123")).toBe("/api/customers/abc123");
+    expect(normalizePathForForwarding("/API/Customers/ABC123")).toBe("/API/Customers/ABC123");
+    expect(normalizePathForForwarding("/Files/A%20B")).toBe("/Files/A%20B");
     expect(canonicalizePath("/files/100%25done")).toBe("/files/100%25done");
     expect(canonicalizePath("/files/%2520")).toBe("/files/%2520");
     expect(canonicalizePath("/files/A%20B")).toBe("/files/a%20b");
@@ -67,9 +70,39 @@ describe("RC3 remaining review findings",()=>{
   });
   it("sends form/query/raw body representations to validation webhooks",async()=>{
     let received:any=null;const hook=createServer((req,res)=>{const chunks:Buffer[]=[];req.on("data",c=>chunks.push(c));req.on("end",()=>{received=JSON.parse(Buffer.concat(chunks).toString());res.setHeader("content-type","application/json");res.end('{"allow":true}');});});servers.push(hook);const port=await listen(hook);const raw="amount=5&memo=hello+world";
-    const result=await runValidation({action:"webhook",webhookUrl:`http://127.0.0.1:${port}/validate`},{routePath:"/pay",method:"POST",path:"/pay",agentId:"agent",identity:"verified_agent",headers:{"content-type":"application/x-www-form-urlencoded"},body:null,bodyText:raw,bodyBase64:Buffer.from(raw).toString("base64"),contentType:"application/x-www-form-urlencoded",query:"?account=acct-1",ts:1});
+    const result=await runValidation({action:"webhook",webhookUrl:`http://127.0.0.1:${port}/validate`},{routePath:"/pay",method:"POST",path:"/pay",agentId:"agent",identity:"verified_agent",headers:{"content-type":"application/x-www-form-urlencoded"},body:null,bodyText:raw,bodyBase64:Buffer.from(raw).toString("base64"),contentType:"application/x-www-form-urlencoded",query:"?account=acct-1",ts:1},[`http://127.0.0.1:${port}`]);
     expect(result.allow).toBe(true);expect(received.contentType).toBe("application/x-www-form-urlencoded");expect(received.query).toBe("?account=acct-1");expect(received.bodyText).toBe(raw);expect(Buffer.from(received.bodyBase64,"base64").toString()).toBe(raw);
   });
+  it("requires exact webhook origins to be explicitly allowlisted", () => {
+    const webhookUrl = "https://validator.example.test/decision";
+    const route = { path: "/pay", method: "POST", validation: { action: "webhook" as const, webhookUrl } };
+    expect(() => validateConfig({ ...base(), routes: [route] })).toThrow(/webhookAllowedOrigins/);
+    const allowed = validateConfig({ ...base(), webhookAllowedOrigins: ["https://validator.example.test"], routes: [route] });
+    expect(allowed.webhookAllowedOrigins).toEqual(["https://validator.example.test"]);
+    expect(() => validateConfig({ ...base(), webhookAllowedOrigins: ["https://validator.example.test/decision"], routes: [route] })).toThrow(/exact origins/);
+  });
+
+  it("rejects webhook hostnames that resolve to loopback even when their origin is allowlisted", async () => {
+    const result = await runValidation({ action: "webhook", webhookUrl: "http://localhost:9/validate", timeoutMs: 1000 }, {
+      routePath: "/pay", method: "POST", path: "/pay", agentId: "agent", identity: "verified_agent",
+      headers: {}, body: null, bodyText: "", bodyBase64: null, contentType: "", query: "", ts: 1
+    }, ["http://localhost:9"]);
+    expect(result.allow).toBe(false);
+    expect(result.detail).toContain("private, local, link-local or special-use");
+  });
+
+  it("rejects webhook responses larger than 64 KiB", async () => {
+    const hook = createServer((req, res) => { req.resume(); res.writeHead(200, { "content-type": "application/json" }); res.end(Buffer.alloc(64 * 1024 + 1, 0x61)); });
+    servers.push(hook);
+    const port = await listen(hook);
+    const result = await runValidation({ action: "webhook", webhookUrl: "http://127.0.0.1:" + port + "/validate", timeoutMs: 2000 }, {
+      routePath: "/pay", method: "POST", path: "/pay", agentId: "agent", identity: "verified_agent",
+      headers: {}, body: null, bodyText: "", bodyBase64: null, contentType: "", query: "", ts: 1
+    }, ["http://127.0.0.1:" + port]);
+    expect(result.allow).toBe(false);
+    expect(result.detail).toContain("64 KiB");
+  });
+
   it("rejects invalid and shadowed route configuration and unsafe public binds",()=>{
     const b=base();
     expect(()=>validateConfig({...b,routes:[{path:"/x",method:"TRACE"}]})).toThrow(/allowed HTTP method/);
