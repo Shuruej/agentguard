@@ -152,8 +152,10 @@ export async function evaluateRequest(
 
   const mcpEnabled = config.mcp?.enabled !== false;
   const mcpRoute = isMcpRoute(canonicalPath, config);
-  const mcpLifecycle = mcpEnabled && isMcpLifecycle(body);
-  const toolsCall = mcpEnabled && isMcpToolsCall(body);
+  // JSON-RPC lifecycle exemptions apply only on configured MCP routes. A REST
+  // endpoint must never gain an exemption by sending an MCP-shaped payload.
+  const mcpLifecycle = mcpEnabled && mcpRoute && isMcpLifecycle(body);
+  const toolsCall = mcpEnabled && mcpRoute && isMcpToolsCall(body);
 
   const isMutating = MUTATING_METHODS.has(req.method.toUpperCase()) || toolsCall;
   const tokens = tokenizePayload(body, req.query);
@@ -196,7 +198,8 @@ export async function evaluateRequest(
       detail: `count=${count} max=${route.maxPerWindow} windowSec=${windowSec}`
     };
   }
-  if (!violation && !mcpLifecycle && tokens.length > 0) {
+  const shouldDetectSemanticLoop = route?.semanticLoopDetection ?? !isMutating;
+  if (!violation && !mcpLifecycle && shouldDetectSemanticLoop && tokens.length > 0) {
     const windowSec = config.windowSec ?? 60;
     const maxSimilar = config.maxSimilarCalls ?? 3;
     const threshold = config.similarityThreshold ?? 0.8;
@@ -286,7 +289,7 @@ export async function evaluateRequest(
   const applyState = (): void => {
     if (!mcpLifecycle) {
       if (config.mode !== "enforce") store.addRateHit(principalId, routeKey, now);
-      if (tokens.length > 0) store.addLoopEvent(principalId, routeKey, tokens, now);
+      if (shouldDetectSemanticLoop && tokens.length > 0) store.addLoopEvent(principalId, routeKey, tokens, now);
     }
     if (config.mode !== "enforce" && isMutating && !mcpLifecycle) store.addWrite(principalId, routeKey, payloadHash, now, idemKey);
     if (cost > 0 && config.mode !== "enforce") store.addSpend(principalId, day, cost);
@@ -407,6 +410,10 @@ async function readStream(req: any): Promise<Buffer | null> {
 }
 
 async function bodyFromMiddleware(req: any): Promise<Buffer | null> {
+  // A body-parser verify hook can preserve the original bytes before parsing.
+  // Prefer those bytes over re-serializing req.body so signatures and webhook
+  // validation see the exact request representation sent by the caller.
+  if (req.rawBody && Buffer.isBuffer(req.rawBody)) return req.rawBody;
   if (req.body !== undefined && req.body !== null) {
     if (Buffer.isBuffer(req.body)) return req.body;
     if (typeof req.body === "string") return Buffer.from(req.body);
@@ -416,7 +423,6 @@ async function bodyFromMiddleware(req: any): Promise<Buffer | null> {
       return null;
     }
   }
-  if (req.rawBody && Buffer.isBuffer(req.rawBody)) return req.rawBody;
   return await readStream(req);
 }
 

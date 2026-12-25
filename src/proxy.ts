@@ -13,6 +13,7 @@ let activeBodyReads = 0;
 let bufferedBodyBytes = 0;
 const PRUNE_INTERVAL_MS = 60_000;
 const PRUNE_AGE_MS = 24 * 60 * 60 * 1000;
+const SHUTDOWN_GRACE_PERIOD_MS = 30_000;
 type WriteOutcome = "committed" | "released" | "uncertain";
 
 const HOP_BY_HOP = new Set([
@@ -61,8 +62,9 @@ function filterResponseHeaders(headers: http.IncomingHttpHeaders): Record<string
 }
 
 class BodyCapacityError extends Error { constructor(){ super("AgentGuard is at its concurrent request-body buffer limit."); this.name="BodyCapacityError"; } }
+class BodyTimeoutError extends Error { constructor(message: string){ super(message); this.name="BodyTimeoutError"; } }
 
-function readBody(req: http.IncomingMessage): Promise<{ body: Buffer; release: () => void }> {
+function readBody(req: http.IncomingMessage, idleTimeoutMs: number, totalTimeoutMs: number): Promise<{ body: Buffer; release: () => void }> {
   return new Promise((resolve, reject) => {
     if (activeBodyReads >= MAX_CONCURRENT_BODY_READS) { req.resume(); reject(new BodyCapacityError()); return; }
     activeBodyReads++;
@@ -70,6 +72,13 @@ function readBody(req: http.IncomingMessage): Promise<{ body: Buffer; release: (
     let total = 0;
     let settled = false;
     let released = false;
+    let idleTimer: ReturnType<typeof setTimeout>;
+    const totalTimer = setTimeout(() => fail(new BodyTimeoutError("Request body exceeded the maximum receive time.")), totalTimeoutMs);
+    const resetIdleTimer = (): void => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => fail(new BodyTimeoutError("Request body was idle for too long.")), idleTimeoutMs);
+    };
+    const cleanupTimers = (): void => { clearTimeout(idleTimer); clearTimeout(totalTimer); };
     const release = (): void => {
       if (released) return;
       released = true;
@@ -79,12 +88,15 @@ function readBody(req: http.IncomingMessage): Promise<{ body: Buffer; release: (
     const fail = (error: Error): void => {
       if (settled) return;
       settled = true;
+      cleanupTimers();
       release();
       reject(error);
       req.resume();
     };
+    resetIdleTimer();
     req.on("data", (chunk: Buffer) => {
       if (settled) return;
+      resetIdleTimer();
       if (total + chunk.length > MAX_BODY_BYTES) { fail(new PayloadTooLargeError()); return; }
       if (bufferedBodyBytes + chunk.length > MAX_BUFFERED_BODY_BYTES) { fail(new BodyCapacityError()); return; }
       chunks.push(chunk);
@@ -94,6 +106,7 @@ function readBody(req: http.IncomingMessage): Promise<{ body: Buffer; release: (
     req.on("end", () => {
       if (settled) return;
       settled = true;
+      cleanupTimers();
       const body = Buffer.concat(chunks, total);
       chunks.length = 0;
       resolve({ body, release });
@@ -110,13 +123,17 @@ function forward(
   body: Buffer,
   config: AgentGuardConfig,
   canonicalPath: string,
-  query: string
+  query: string,
+  activeUpstreams: Set<http.ClientRequest>
 ): Promise<WriteOutcome> {
   return new Promise((resolve) => {
     let settled = false;
+    let upstreamResponse: http.IncomingMessage | undefined;
+    let upstreamRequest: http.ClientRequest | undefined;
     const finish = (outcome: WriteOutcome): void => {
       if (settled) return;
       settled = true;
+      if (upstreamRequest) activeUpstreams.delete(upstreamRequest);
       resolve(outcome);
     };
     const isHttps = target.protocol === "https:";
@@ -137,6 +154,7 @@ function forward(
     };
 
     const upstream = mod.request(options, (upRes) => {
+      upstreamResponse = upRes;
       const status = upRes.statusCode ?? 502;
       const outcome: WriteOutcome = status >= 200 && status < 300
         ? "committed"
@@ -148,9 +166,19 @@ function forward(
         finish(outcome);
         return;
       }
-      upRes.on("error", () => { res.end(); finish(outcome); });
+      upRes.on("error", () => { if (!res.destroyed) res.end(); finish("uncertain"); });
+      upRes.on("aborted", () => finish("uncertain"));
+      upRes.on("close", () => { if (!upRes.complete) finish("uncertain"); });
       upRes.on("end", () => finish(outcome));
       upRes.pipe(res);
+    });
+    upstreamRequest = upstream;
+    activeUpstreams.add(upstream);
+    res.once("close", () => {
+      if (!res.writableFinished) {
+        upstreamResponse?.destroy(new Error("downstream client disconnected"));
+        upstream.destroy(new Error("downstream client disconnected"));
+      }
     });
 
     upstream.on("timeout", () => upstream.destroy(new Error("upstream timeout")));
@@ -172,9 +200,23 @@ function forward(
 
 export function createProxyServer(config: AgentGuardConfig, store: Store): ProxyHandle {
   const target = new URL(config.targetUrl);
+  const activeUpstreams = new Set<http.ClientRequest>();
+  let activeHandlers = 0;
+  let serverClosed = false;
+  let shuttingDown = false;
+  let closePromise: Promise<void> | undefined;
+  let resolveClose: (() => void) | undefined;
   const server = http.createServer((req, res) => {
+    activeHandlers++;
     void handleRequest(req, res).catch((err: unknown) => {
       if (!res.headersSent) {
+        if (err instanceof BodyTimeoutError) {
+          res.statusCode = 408;
+          res.setHeader("connection", "close");
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: "request_body_timeout", message: err.message }));
+          return;
+        }
         if (err instanceof BodyCapacityError) {
           res.statusCode = 503;
           res.setHeader("retry-after", "1");
@@ -200,6 +242,9 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
       } else if (!res.destroyed) {
         res.end();
       }
+    }).finally(() => {
+      activeHandlers = Math.max(0, activeHandlers - 1);
+      if (serverClosed && activeHandlers === 0) resolveClose?.();
     });
   });
 
@@ -219,7 +264,11 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
       res.end(JSON.stringify({ error: "unsupported_content_encoding", message: "MCP requests must use identity content encoding." }));
       return;
     }
-    const bodyResult = await readBody(req);
+    const bodyResult = await readBody(
+      req,
+      config.requestBodyIdleTimeoutMs ?? 15000,
+      config.requestBodyTimeoutMs ?? 120000
+    );
     try {
       const body = bodyResult.body;
       const decision = await evaluateRequest(
@@ -235,6 +284,22 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
         store
       );
 
+      if (shuttingDown || req.aborted || res.destroyed) {
+        // This request has not reached the upstream. Release any write reservation
+        // rather than leaving a pending record that would block a safe retry.
+        if (decision.writeReservationId !== undefined) store.reconcileWrite(decision.writeReservationId, "released");
+        store.recordEvent({ ts: Date.now(), agentId: decision.agentId, identity: decision.identity, method: req.method ?? "GET", path: canonicalPath, routeKey: decision.routeKey, verdict: "blocked", reason: "agentguard_shutting_down", spendUsd: 0 });
+        if (!res.destroyed && !req.aborted && !res.headersSent) {
+          res.statusCode = 503;
+          res.setHeader("retry-after", "1");
+          res.setHeader("x-agentguard-verdict", "blocked");
+          res.setHeader("x-agentguard-reason", "agentguard_shutting_down");
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          res.end(JSON.stringify({ error: "agentguard_shutting_down", message: "Request was not forwarded because AgentGuard shutdown began during validation.", not_forwarded: true }));
+        }
+        return;
+      }
+
       if (decision.verdict === "blocked") {
         writeDecision(res, decision);
         return;
@@ -242,7 +307,7 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
 
       res.setHeader("x-agentguard-verdict", decision.verdict);
       res.setHeader("x-agentguard-reason", decision.reason);
-      const outcome = await forward(req, res, target, body, config, canonicalPath, query);
+      const outcome = await forward(req, res, target, body, config, canonicalPath, query, activeUpstreams);
       if (decision.writeReservationId !== undefined) store.completeWrite(decision.writeReservationId, outcome);
     } finally {
       bodyResult.release();
@@ -268,12 +333,31 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
           resolve({ port: typeof addr === "object" && addr ? addr.port : port, host });
         });
       }),
-    close: () =>
-      new Promise((resolve) => {
-        clearInterval(pruneTimer);
-        server.close(() => resolve());
-        const anyServer = server as unknown as { closeAllConnections?: () => void };
-        if (typeof anyServer.closeAllConnections === "function") anyServer.closeAllConnections();
-      })
+    close: () => {
+      if (closePromise) return closePromise;
+      shuttingDown = true;
+      clearInterval(pruneTimer);
+      closePromise = new Promise((resolve) => {
+        const finishClose = (): void => {
+          if (!serverClosed || activeHandlers !== 0) return;
+          clearTimeout(forceCloseTimer);
+          resolve();
+        };
+        resolveClose = finishClose;
+        // Drain active work first. If a client or upstream never finishes, settle
+        // writes as uncertain and close sockets after a bounded grace period.
+        const forceCloseTimer = setTimeout(() => {
+          for (const upstream of activeUpstreams) upstream.destroy(new Error("AgentGuard shutdown grace period expired"));
+          const anyServer = server as unknown as { closeAllConnections?: () => void };
+          anyServer.closeAllConnections?.();
+        }, SHUTDOWN_GRACE_PERIOD_MS);
+        if (typeof forceCloseTimer.unref === "function") forceCloseTimer.unref();
+        server.close(() => {
+          serverClosed = true;
+          finishClose();
+        });
+      });
+      return closePromise;
+    }
   };
 }

@@ -1,0 +1,28 @@
+# Security Policy
+
+## Release status
+
+AgentGuard has not published a stable `1.0.0` release yet. The current `hardening/rc3` branch is a release candidate for controlled review and testing, not a security certification.
+
+## Reporting a vulnerability
+
+Please do not disclose suspected vulnerabilities in a public issue or discussion. Use GitHub's private vulnerability reporting from the repository's **Security** tab when available. If private reporting is unavailable, contact the repository maintainer through their GitHub profile and request a private reporting channel.
+
+Include:
+- A concise impact description.
+- The affected commit or release candidate.
+- Node.js version and operating system.
+- A minimal reproduction and expected versus actual behavior.
+- Redacted configuration and logs.
+
+Never include API keys, inspection tokens, webhook secrets, customer data or production credentials.
+
+## Scope
+
+The supported enforcement boundary is HTTP traffic that traverses the AgentGuard reverse proxy or correctly installed Node.js middleware, including HTTP-based MCP routes. Direct shell/process, filesystem, browser, database, cloud and non-HTTP MCP operations, plus traffic that bypasses the proxy or middleware, are outside the product's direct enforcement boundary.
+
+A report demonstrating a bypass around the documented HTTP enforcement path is in scope. A report involving an unprotected path that is explicitly outside that boundary should explain the deployment configuration and how the path was expected to be protected.
+
+## Supported versions
+
+Until a stable release is published, test against the latest release-candidate branch. No stable-version support or response-time commitment is promised yet.

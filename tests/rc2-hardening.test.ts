@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, request as httpRequest, type Server } from "node:http";
-import { DatabaseSync } from "node:sqlite";
+import Database from "better-sqlite3";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -171,7 +171,7 @@ describe("AgentGuard RC2 P0/P1 hardening",()=>{
 
   it("migrates an existing RC1 write_cache schema before creating RC2 indexes",()=>{
     const dir=mkdtempSync(join(tmpdir(),"agentguard-rc2-migration-"));const dbPath=join(dir,"legacy.db");
-    const legacy=new DatabaseSync(dbPath);
+    const legacy=new Database(dbPath);
     legacy.exec("CREATE TABLE write_cache (id INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT NOT NULL,route_key TEXT NOT NULL,payload_hash TEXT NOT NULL,ts INTEGER NOT NULL); CREATE INDEX idx_write_cache ON write_cache(agent_id,route_key,payload_hash,ts);");
     legacy.close();
     const migrated=createSqliteStore(dbPath);

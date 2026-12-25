@@ -1,0 +1,33 @@
+# Changelog
+
+All notable AgentGuard changes are recorded here. This project is currently in release-candidate development; no stable `1.0.0` release has been published.
+
+## 1.0.0-rc.3 - unreleased
+
+- Added configurable request-body idle and absolute deadlines, plus bounded aggregate body buffering and concurrent body readers.
+- Restricted MCP lifecycle exemptions to recognized MCP routes and hardened JSON-RPC parsing, batch handling and duplicate fingerprints.
+- Added strict configuration validation, safer generated starter defaults, Windows BOM support and route-level semantic-loop overrides.
+- Made write reservations atomic across budget, route-rate and duplicate-write checks before asynchronous webhook validation.
+- Added write reservation inspection and guarded reconciliation for pending or uncertain operations.
+- Added bounded graceful shutdown, uncertain outcomes for interrupted upstream writes, and safe cancellation of writes that have not yet reached the upstream.
+- Rejected webhook redirects, tightened timeout validation and expanded webhook request representations.
+- Switched SQLite persistence to pinned `better-sqlite3` 12.6.2, WAL mode and `synchronous=FULL` for durable write reservations.
+- Added 30-day audit-event retention and 90-day settled daily-spend retention, while preserving spend rows needed by unresolved writes.
+- Reduced legitimate bulk-write false positives by disabling semantic-loop detection on mutating routes by default; routes may opt in explicitly.
+- Added configuration, contribution and security documentation plus a cross-platform Node 22/24 GitHub Actions workflow.
+- Preserved exact request bytes in Node middleware when the host body parser provides `rawBody` through its `verify` hook; added an Express 5 integration example and regression.
+- Added regression, official MCP SDK, HTTPS, Caddy edge and soak verification.
+
+## 1.0.0-rc.2
+
+- Rejected MCP JSON-RPC batch arrays.
+- Canonicalized request paths consistently for policy evaluation and upstream forwarding.
+- Added pending, committed, released and uncertain write reservation states.
+- Bound idempotency keys to principal, route and payload hash.
+- Added explicit allow/deny default policy and strict configuration-key validation.
+- Added RC1 SQLite schema migration and official MCP SDK regression coverage.
+
+## 1.0.0-rc.1
+
+- Initial release-candidate implementation of the HTTP execution-safety proxy and Node.js middleware.
+- Added identity tagging, request budgets, route rate limits, duplicate-write protection, semantic-loop detection, webhook validation and SQLite audit events.

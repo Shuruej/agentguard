@@ -46,6 +46,8 @@ Usage:
   agentguard init    [--config agentguard.config.json]
   agentguard doctor  [--config agentguard.config.json] [--json]
   agentguard start   [--config agentguard.config.json]
+  agentguard writes    [--config agentguard.config.json] [--limit 100] [--json]
+  agentguard reconcile --id <write-id> --outcome committed|released --confirm-upstream-checked [--config agentguard.config.json]
   agentguard version
 
 Inspection endpoints (on the proxy port; require x-agentguard-token from config):
@@ -89,8 +91,8 @@ async function runDoctor(configPath: string, jsonOutput: boolean): Promise<void>
   };
 
   const [nodeMajor, nodeMinor] = process.versions.node.split(".").map(Number);
-  const supportedNode = nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 5);
-  add("node-version", supportedNode ? "pass" : "fail", `Node.js ${process.versions.node}; requires >=22.5`);
+  const supportedNode = nodeMajor > 22 || (nodeMajor === 22 && nodeMinor >= 13);
+  add("node-version", supportedNode ? "pass" : "fail", `Node.js ${process.versions.node}; requires >=22.13.0`);
 
   let config;
   try {
@@ -137,6 +139,16 @@ async function runDoctor(configPath: string, jsonOutput: boolean): Promise<void>
   }
 
   try {
+    const operationalStore = createSqliteStore(dbPath);
+    try {
+      const unresolved = operationalStore.getUnresolvedWrites(1000);
+      add("unresolved-writes", unresolved.length > 0 ? "warn" : "pass", unresolved.length > 0 ? `${unresolved.length} pending/uncertain write reservation(s); inspect with agentguard writes and reconcile only after checking upstream outcomes` : "No pending or uncertain write reservations");
+    } finally { operationalStore.close(); }
+  } catch (error) {
+    add("unresolved-writes", "fail", error instanceof Error ? error.message : String(error));
+  }
+
+  try {
     await checkTcpUrl(config.targetUrl, Math.min(config.upstreamTimeoutMs ?? 3000, 5000));
     add("upstream-connectivity", "pass", `TCP/TLS connection succeeded: ${new URL(config.targetUrl).origin}`);
   } catch (error) {
@@ -159,6 +171,9 @@ async function runDoctor(configPath: string, jsonOutput: boolean): Promise<void>
     }
   }
 
+  add("operating-mode", config.mode === "observe" ? "warn" : "pass", config.mode === "observe" ? "Observe mode is non-disruptive: policy violations are recorded as would_block but are not enforced" : "Enforce mode is active: matching policy violations are blocked");
+  add("route-coverage", (config.routes ?? []).length > 0 ? "pass" : "warn", (config.routes ?? []).length > 0 ? `${(config.routes ?? []).length} explicit route policies configured` : "No explicit routes configured; add the real API routes you intend to protect");
+  add("verified-keys", (config.verifiedKeys ?? []).length > 0 ? "pass" : "warn", (config.verifiedKeys ?? []).length > 0 ? `${(config.verifiedKeys ?? []).length} verified API key(s) configured` : "No verified API keys configured; agent identity will not be verified by configured keys");
   add("default-policy", config.defaultPolicy === "deny" ? "pass" : "warn",
     config.defaultPolicy === "deny" ? "Unmatched routes are denied" : "defaultPolicy=allow: unmatched routes pass without route-specific controls; set defaultPolicy=deny for fail-closed routing");
   add("inspection-access", config.inspectionToken ? "pass" : "warn", config.inspectionToken ? "Inspection endpoints require the configured token" : "Inspection endpoints are disabled until inspectionToken is configured");
@@ -197,13 +212,49 @@ async function main(): Promise<void> {
     }
     writeFileSync(targetPath, JSON.stringify(defaultConfig(), null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
     console.log(`[agentguard] wrote ${targetPath}`);
-    console.log(`[agentguard] edit "targetUrl" and "verifiedKeys". A private inspectionToken was generated; keep this config file secret.`);
+    console.log(`[agentguard] starter profile: observe mode, deny-by-default, no demo routes or placeholder API keys.`);
+    console.log(`[agentguard] edit targetUrl, add real routes and verifiedKeys, then run doctor.`);
+    console.log(`[agentguard] review would_block events before switching mode to enforce. Keep the generated inspectionToken secret.`);
+    console.log(`[agentguard] configuration guide: CONFIGURATION.md`);
     console.log(`[agentguard] then run: agentguard start --config ${targetPath}`);
     return;
   }
 
   if (cmd === "doctor") {
     await runDoctor(resolve(flags.config ?? "agentguard.config.json"), flags.json === "true");
+    return;
+  }
+
+  if (cmd === "writes") {
+    const config = loadConfig(resolve(flags.config ?? "agentguard.config.json"));
+    const store = createSqliteStore(config.dbPath ?? "./agentguard.db");
+    try {
+      const limit = Number(flags.limit ?? 100);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new Error("--limit must be an integer from 1 to 1000");
+      const writes = store.getUnresolvedWrites(limit);
+      if (flags.json === "true") console.log(JSON.stringify({ count: writes.length, writes }, null, 2));
+      else if (writes.length === 0) console.log("No pending or uncertain write reservations.");
+      else {
+        console.log("Unresolved write reservations (verify upstream outcome before reconciling):");
+        for (const write of writes) console.log(`#${write.id} ${write.state} ${write.routeKey} agent=${write.agentId} ts=${new Date(write.ts).toISOString()}`);
+      }
+    } finally { store.close(); }
+    return;
+  }
+
+  if (cmd === "reconcile") {
+    const id = Number(flags.id);
+    const outcome = flags.outcome;
+    if (!Number.isSafeInteger(id) || id < 1) throw new Error("reconcile requires a positive integer --id");
+    if (outcome !== "committed" && outcome !== "released") throw new Error("--outcome must be committed or released");
+    if (flags["confirm-upstream-checked"] !== "true") throw new Error("reconcile requires --confirm-upstream-checked after you verify the upstream side-effect outcome and ensure the original request is no longer in flight");
+    const config = loadConfig(resolve(flags.config ?? "agentguard.config.json"));
+    const store = createSqliteStore(config.dbPath ?? "./agentguard.db");
+    try {
+      const changed = store.reconcileWrite(id, outcome);
+      if (!changed) { console.error(`[agentguard] write #${id} was not pending or uncertain; no change made.`); process.exitCode = 1; }
+      else console.log(`[agentguard] write #${id} reconciled as ${outcome}. ${outcome === "released" ? "Recorded budget and route-rate reservations were refunded when available; legacy records may not contain refund metadata." : "Its reserved budget remains charged."}`);
+    } finally { store.close(); }
     return;
   }
 

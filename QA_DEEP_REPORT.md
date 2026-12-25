@@ -77,3 +77,30 @@ Build and package: PASS.
 Current unit suite: PASS (21/21).
 Gemini direct and proxied integration: PASS.
 Hardening status: NOT RELEASE-READY. The async rate/dedup races and webhook redirect SSRF need fixes before public release; SQLite lock handling and response hop-by-hop filtering should also be addressed before production.
+
+
+## Follow-up status on current RC3 branch (2026-12-25)
+
+The findings above describe an earlier code snapshot. The current `hardening/rc3` working tree contains the following remediations and regression coverage:
+
+| Historical finding | Current branch status |
+| --- | --- |
+| Async route-rate reservation race | Fixed: route slot is reserved atomically in `BEGIN IMMEDIATE` before awaiting webhook validation; delayed-webhook concurrency test verifies one allowed and one HTTP 429. |
+| Async duplicate-write reservation race | Fixed: write hash is reserved atomically before webhook validation; delayed-webhook test verifies one allowed and one HTTP 409. |
+| Webhook redirect SSRF | Fixed for redirects: fetch uses `redirect: manual` and rejects 3xx; local 307 redirect target remains uncontacted in regression test. Operator-managed outbound allowlisting is still required to constrain direct private/link-local destinations. |
+| SQLite multi-process lock errors | Fixed with `busy_timeout=5000` and bounded retries for `SQLITE_BUSY`/`SQLITE_LOCKED`; current test concurrently initializes a fresh DB and serializes 320 attempts across 8 Node processes with 0 errors. |
+| Upstream response Connection-nominated headers | Fixed: response filter uses the upstream response's own `Connection` header; regression verifies nominated private header is stripped. |
+| Floating-point daily budget boundary | Fixed with integer microdollar ledger and exact $0.30/$0.10 regression. |
+| Non-finite webhook timeout | Fixed: config validation rejects `Infinity` and invalid timeout bounds. |
+| Unbounded audit event growth | Fixed: audit events are pruned after 30 days. Settled daily-spend rows are now pruned after 90 days; rows referenced by pending/uncertain writes remain until reconciliation. |
+
+Additional current verification:
+- SQLite driver changed from experimental `node:sqlite` to pinned `better-sqlite3` 12.6.2. WAL uses `synchronous=FULL` so write reservations are synced before upstream side effects.
+- Fresh `npm ci`, build and **75/75 tests** passed on Node.js 22.13.0 and Node.js 24.15.0.
+- Official MCP SDK Streamable HTTP E2E passed.
+- Local Caddy 2.11.9 TLS/HTTP2 edge smoke passed on Node 22.13.0 with certificate verification enabled, HTTP/2 and HTTP/1.1 negotiation, and inspection path blocked.
+- Express 5 middleware integration preserves the original request bytes from body-parser's `verify` hook while leaving parsed `req.body` intact.
+- 10-minute soak plus 60-second idle drain on Node 24.15.0 with SQLite `synchronous=FULL`: 52,457 requests, 0 failures, 79 MiB RSS growth (under the 128 MiB limit).
+- The fresh-database eight-process SQLite contention test passed 20 consecutive repetitions on Node 22.13.0, with 320 reservations per repetition and no lock errors.
+
+This follow-up is still local verification. It does not replace an independent third-party security assessment, a public-edge deployment test, external developer validation or a multi-day production soak.

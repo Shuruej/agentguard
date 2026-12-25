@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import express from "express";
 
 import { createSqliteStore } from "../src/store.js";
 import type { Store } from "../src/store.js";
@@ -167,13 +168,23 @@ describe("per-route caps & semantic loop detection", () => {
 
   it("detects POST semantic loops with Jaccard similarity", async () => {
     const store = newStore();
-    const cfg = baseConfig({ maxSimilarCalls: 2, similarityThreshold: 0.8, routes: [{ path: "/api/gen", method: "POST", maxPerWindow: 1000 }] });
+    const cfg = baseConfig({ maxSimilarCalls: 2, similarityThreshold: 0.8, routes: [{ path: "/api/gen", method: "POST", maxPerWindow: 1000, semanticLoopDetection: true }] });
     const headers = { "x-api-key": VERIFIED_KEY };
     expect((await evaluateRequest(makeReq("POST", "/api/gen", { headers, body: { prompt: "write a blog post about cats and dogs" } }), cfg, store)).verdict).toBe("allowed");
     expect((await evaluateRequest(makeReq("POST", "/api/gen", { headers, body: { prompt: "write a blog post about cats and dogs please" } }), cfg, store)).verdict).toBe("allowed");
     const r3 = await evaluateRequest(makeReq("POST", "/api/gen", { headers, body: { prompt: "write a blog post about cats and dogs today" } }), cfg, store);
     expect(r3.verdict).toBe("blocked");
     expect(r3.reason).toBe("semantic_loop_detected");
+  });
+
+  it("allows legitimate bulk updates with changing record identifiers by default", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ maxSimilarCalls: 3, similarityThreshold: 0.8, routes: [{ path: "/api/bulk", method: "POST", maxPerWindow: 1000 }] });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    for (let customerId = 1001; customerId <= 1008; customerId++) {
+      const result = await evaluateRequest(makeReq("POST", "/api/bulk", { headers, body: { customerId, status: "active", notify: true, source: "batch-import", metadata: { region: "west", plan: "standard" } } }), cfg, store);
+      expect(result.verdict).toBe("allowed");
+    }
   });
 
   it("detects GET query-string semantic loops", async () => {
@@ -290,6 +301,47 @@ describe("observe mode & validation webhooks", () => {
 });
 
 describe("middleware & end-to-end reverse proxy", () => {
+  it("works with Express 5 body parsers while preserving the exact original bytes", async () => {
+    let captured: Record<string, unknown> = {};
+    const webhook = createServer((req, res) => { const chunks: Buffer[] = []; req.on("data", (c: Buffer) => chunks.push(c)); req.on("end", () => { captured = JSON.parse(Buffer.concat(chunks).toString("utf8")); res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ allow: true })); }); });
+    servers.push(webhook); const webhookPort = await listen(webhook);
+    const store = newStore();
+    const cfg = baseConfig({ routes: [{ path: "/api/form", method: "POST", validation: { action: "webhook", webhookUrl: `http://127.0.0.1:${webhookPort}/validate`, timeoutMs: 2000 } }] });
+    const guard = createAgentGuard(cfg, store);
+    const app = express();
+    app.use(express.urlencoded({ extended: false, verify(req, _res, buffer) { (req as any).rawBody = Buffer.from(buffer); } }));
+    app.use(guard.middleware);
+    app.post("/api/form", (req, res) => { res.json({ parsed: req.body }); });
+    const server = createServer(app); servers.push(server); const port = await listen(server);
+    const original = Buffer.from("amount=10&memo=hello+world");
+    const response = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const request = httpRequest({ hostname: "127.0.0.1", port, path: "/api/form", method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "content-length": String(original.length), "x-api-key": VERIFIED_KEY } }, (res) => { const chunks: Buffer[] = []; res.on("data", (chunk: Buffer) => chunks.push(chunk)); res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") })); });
+      request.on("error", reject); request.end(original);
+    });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body).parsed).toEqual({ amount: "10", memo: "hello world" });
+    expect(captured.bodyText).toBe("amount=10&memo=hello+world");
+    expect(captured.bodyBase64).toBe(original.toString("base64"));
+  });
+
+  it("prefers body-parser rawBody bytes over re-serializing a parsed body", async () => {
+    let captured: Record<string, unknown> = {};
+    const webhook = createServer((req, res) => { const chunks: Buffer[] = []; req.on("data", (c: Buffer) => chunks.push(c)); req.on("end", () => { captured = JSON.parse(Buffer.concat(chunks).toString("utf8")); res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ allow: true })); }); });
+    servers.push(webhook); const webhookPort = await listen(webhook);
+    const store = newStore();
+    const cfg = baseConfig({ routes: [{ path: "/api/form", method: "POST", validation: { action: "webhook", webhookUrl: `http://127.0.0.1:${webhookPort}/validate`, timeoutMs: 2000 } }] });
+    const guard = createAgentGuard(cfg, store);
+    const original = Buffer.from("amount=10&memo=hello+world");
+    const req: any = { method: "POST", url: "/api/form", headers: { "content-type": "application/x-www-form-urlencoded", "x-api-key": VERIFIED_KEY }, body: { amount: "10", memo: "hello world" }, rawBody: original, socket: { remoteAddress: "127.0.0.1" } };
+    const res: any = { statusCode: 200, setHeader() {}, end() {}, once() {} };
+    let nextCalled = false;
+    await guard.middleware(req, res, () => { nextCalled = true; });
+    expect(nextCalled).toBe(true);
+    expect(captured.bodyText).toBe("amount=10&memo=hello+world");
+    expect(captured.bodyBase64).toBe(original.toString("base64"));
+    expect(req.body).toEqual({ amount: "10", memo: "hello world" });
+  });
+
   it("assigns req.body from raw stream when no body parser ran", async () => {
     const store = newStore();
     const guard = createAgentGuard(baseConfig(), store);
@@ -490,12 +542,21 @@ describe("deep QA regression fixes", () => {
     store.recordEvent({ ts: old, agentId: "qa", identity: "human", method: "GET", path: "/", routeKey: "GET:/", verdict: "allowed", reason: "allowed", spendUsd: 0 });
     store.prune(Date.now() - 24 * 60 * 60 * 1000); expect(store.getEvents(10)).toHaveLength(0);
   });
+  it("retains daily spend for unresolved writes but prunes old settled spend rows", () => {
+    const store = newStore(); const oldDay = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    store.addSpend("settled-old-agent", oldDay, 0.2);
+    const pending = store.reserveRequest({ principalId: "pending-old-agent", day: oldDay, amountUsd: 0.3, routeKey: "POST:/old", payloadHash: "old-pending", writeSinceTs: 0, ts: Date.now() - 100 * 24 * 60 * 60 * 1000 });
+    expect(pending.ok).toBe(true);
+    store.prune(Date.now() - 24 * 60 * 60 * 1000);
+    expect(store.getSpend("settled-old-agent", oldDay)).toBe(0);
+    expect(store.getSpend("pending-old-agent", oldDay)).toBe(0.3);
+    expect(store.getUnresolvedWrites(10)).toHaveLength(1);
+  });
 });
 describe("SQLite multi-process contention", () => {
-  it("serializes 320 reservations across eight independent Node processes", async () => {
+  it("initializes a fresh shared SQLite database and serializes 320 reservations across eight Node processes", async () => {
     const dir = mkdtempSync(join(tmpdir(), "agentguard-contention-test-")); const dbPath = join(dir, "shared.db");
     const day = new Date().toISOString().slice(0, 10);
-    const initial = createSqliteStore(dbPath); initial.close();
     try {
       const workerPath = join(process.cwd(), "tests", "sqlite-contention-worker.mjs");
       const results = await Promise.all(Array.from({ length: 8 }, () => new Promise<{ succeeded:number; rejected:number; errors:number }>((resolve, reject) => {

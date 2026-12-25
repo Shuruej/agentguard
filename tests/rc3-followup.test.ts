@@ -1,11 +1,14 @@
 ﻿import { afterEach, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import net from "node:net";
 import tls from "node:tls";
 import type { AddressInfo } from "node:net";
 import { createSqliteStore, type Store } from "../src/store.js";
 import { hashPayload, parseBody, tokenizePayload, jaccard, canonicalizePath } from "../src/detectors.js";
-import { validateConfig, defaultConfig, type AgentGuardConfig } from "../src/config.js";
+import { validateConfig, defaultConfig, loadConfig, type AgentGuardConfig } from "../src/config.js";
 import { runValidation } from "../src/validators.js";
 import { createProxyServer } from "../src/proxy.js";
 import { handleInspectionRequest } from "../src/guard.js";
@@ -18,6 +21,10 @@ afterEach(async()=>{for(const s of stores.splice(0)){try{s.close();}catch{}}awai
 const base=(extra:Partial<AgentGuardConfig>={})=>({mode:"enforce" as const,targetUrl:"http://127.0.0.1:1",listenPort:8080,listenHost:"127.0.0.1",verifiedKeys:["test-key"],defaultPolicy:"allow" as const,routes:[],mcp:{enabled:true},dbPath:":memory:",...extra});
 
 describe("RC3 remaining review findings",()=>{
+  it("loads UTF-8 JSON configuration files with a Windows BOM",()=>{
+    const dir=mkdtempSync(join(tmpdir(),"agentguard-config-bom-"));const path=join(dir,"agentguard.json");
+    try{writeFileSync(path,"\uFEFF"+JSON.stringify(base()),"utf8");expect(loadConfig(path).mode).toBe("enforce");}finally{rmSync(dir,{recursive:true,force:true});}
+  });
   it("preserves large JSON integer precision in write fingerprints",()=>{
     const a=parseBody(Buffer.from('{"amount":9007199254740992}'),"application/json");
     const b=parseBody(Buffer.from('{"amount":9007199254740993}'),"application/json");
@@ -72,13 +79,16 @@ describe("RC3 remaining review findings",()=>{
     expect(()=>validateConfig({...b,mcp:{enabled:true,paths:["/api/bridge*foo"]}})).toThrow(/wildcard/);
     expect(()=>validateConfig({...b,routes:[{path:"/api/*",method:"POST"},{path:"/api/pay",method:"POST"}]})).toThrow(/shadowed/);
     expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",maxPerWindow:0}]})).toThrow(/positive integer/);
+    expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",semanticLoopDetection:"yes" as any}]})).toThrow(/semanticLoopDetection/);
+    expect(()=>validateConfig({...b,requestBodyTimeoutMs:100})).toThrow(/greater than or equal/);
+    expect(validateConfig({...b,routes:[{path:"/x",method:"POST",semanticLoopDetection:true}]}).routes?.[0]?.semanticLoopDetection).toBe(true);
     expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",validation:{action:"webhook",webhookUrl:"http://127.0.0.1:4000",timeoutMs:60000}}]})).toThrow(/timeoutMs/);
     expect(()=>validateConfig({...b,listenHost:"0.0.0.0"})).toThrow(/inspectionToken/);
     expect(()=>validateConfig({...b,listenHost:"0.0.0.0",inspectionToken:"short"})).toThrow(/32 characters/);
     expect(()=>validateConfig({...b,listenHost:"0.0.0.0",inspectionToken:"0123456789abcdef0123456789abcdef"})).not.toThrow();
   });
   it("denies unmatched routes in generated defaults while preserving library compatibility",()=>{
-    const cfg=validateConfig({...base(),defaultPolicy:"deny"});expect(cfg.defaultPolicy).toBe("deny");expect(defaultConfig().defaultPolicy).toBe("deny");expect(defaultConfig().inspectionToken).toHaveLength(64);expect(defaultConfig().inspectionToken).not.toBe(defaultConfig().inspectionToken);
+    const cfg=validateConfig({...base(),defaultPolicy:"deny"});expect(cfg.defaultPolicy).toBe("deny");expect(defaultConfig().defaultPolicy).toBe("deny");expect(defaultConfig().inspectionToken).toHaveLength(64);expect(defaultConfig().inspectionToken).not.toBe(defaultConfig().inspectionToken);expect(defaultConfig().mode).toBe("observe");expect(defaultConfig().routes).toEqual([]);expect(defaultConfig().verifiedKeys).toEqual([]);
     const compatible=validateConfig(base());expect(compatible.defaultPolicy).toBe("allow");
   });
   it("does not trust non-loopback peers for inspection endpoints",async()=>{
