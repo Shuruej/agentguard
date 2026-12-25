@@ -128,22 +128,23 @@ Still required before describing v1.0.0 as production-ready:
 
 ### False positive reproduced
 
-The official MCP SDK example defined `safe_echo` as side-effect-free, but AgentGuard classified every HTTP-based MCP `tools/call` as a mutating operation. An identical repeated `safe_echo` invocation was blocked by duplicate-write protection even though the tool did not mutate state. This violated the product principle of blocking dangerous behaviour without blocking harmless developer workloads.
+The official MCP SDK example defined `safe_echo` as side-effect-free, but AgentGuard classified every HTTP-based MCP `tools/call` as a mutating operation. An identical repeated `safe_echo` invocation was blocked by duplicate-write protection even though the tool did not mutate state. This violated the product principle of blocking dangerous behaviour without blocking harmless developer workloads. A second workload-level false positive was ordinary HTTP `POST` read endpoints (search/query/preview APIs), which were treated as writes solely because of the HTTP method.
 
 ### Remediation
 
 - Added `mcp.readOnlyTools`, an exact, case-sensitive allowlist of MCP tool names that the operator has verified are side-effect-free. The list defaults to empty.
 - Protocol-defined retrieval/discovery operations (`resources/read`, `resources/templates/list`, `prompts/get`, `completion/complete` and `server/discover`) are classified as reads. Resource-template listing remains subject to configured route rate limits; only the pre-existing lifecycle/list methods retain their lifecycle exemption.
 - A `tools/call` is exempt from duplicate-write reservation only when its parsed JSON-RPC method and tool name match an exact allowlisted entry on a recognized MCP route. Missing, malformed, non-string, or unlisted tool names remain write-protected by default.
+- Added route-level `readOnly: true` for explicitly side-effect-free ordinary HTTP routes. It skips duplicate-write reservations only; route rate limits, budgets, validation and the normal read-route semantic-loop policy remain active. It never overrides MCP method or tool-call protection, even when the MCP route itself has `readOnly: true`.
 - The exemption does not disable route rate limits, daily budget accounting, validation hooks, or semantic-loop detection. It only avoids a duplicate-write reservation for the declared read-only tool.
 - Updated the runnable Express MCP example to allowlist `safe_echo`; write tools remain unlisted.
 
 ### Verification on Node.js 24.15.0
 
 - TypeScript build: passed.
-- Automated test suite: **91/91 passed** across four test files.
+- Automated test suite: **94/94 passed** across four test files.
 - Official MCP SDK Streamable HTTP E2E: passed. Repeating the same `safe_echo` call succeeded; the restricted tool was still denied by its validation webhook; the expected safe-tool execution count was three.
-- Dedicated unit regressions: allowlisted read-only tool repeats are allowed; an unlisted `create_demo_record` tool remains blocked as a duplicate write; protocol-defined retrieval requests are not write-deduped; route rate limits, daily spend limits and route validation still apply; malformed and duplicate allowlist configuration is rejected.
+- Dedicated unit regressions: allowlisted read-only tool repeats are allowed; an unlisted `create_demo_record` tool remains blocked as a duplicate write; protocol-defined retrieval requests are not write-deduped; route rate limits, daily spend limits and route validation still apply; malformed and duplicate allowlist configuration is rejected. Explicit `readOnly: true` HTTP POST routes allow identical reads while retaining rate, budget and validation controls; it does not make MCP writes read-only.
 - `npm audit` and `npm audit --omit=dev`: zero vulnerabilities.
 - `npm pack --dry-run`, JavaScript syntax checks and `git diff --check`: passed.
 

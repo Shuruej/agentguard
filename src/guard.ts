@@ -174,7 +174,9 @@ export async function evaluateRequest(
 
   // MCP tools are writes by default. Only an operator-configured exact tool-name allowlist
   // may opt a tools/call out of duplicate-write protection.
-  const isMutating = toolsCall ? !readOnlyToolCall : readOnlyMcpMethod ? false : MUTATING_METHODS.has(req.method.toUpperCase());
+  const isMutating = mcpRoute
+    ? (toolsCall ? !readOnlyToolCall : readOnlyMcpMethod ? false : MUTATING_METHODS.has(req.method.toUpperCase()))
+    : MUTATING_METHODS.has(req.method.toUpperCase()) && route?.readOnly !== true;
   const tokens = tokenizePayload(body, req.query);
   const idemKey = headerValue(req.headers, "idempotency-key")?.trim() || undefined;
   const payloadHash = isMutating ? hashWriteRequest(body, req.method, req.fingerprintPath ?? canonicalPath, req.query) : "";

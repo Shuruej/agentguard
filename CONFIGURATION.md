@@ -58,11 +58,26 @@ Each entry in `routes` supports:
 - `maxPerWindow`: positive integer request cap for this route.
 - `windowSec`: positive integer window override for this route.
 - `costPerCallUsd`: non-negative cost charged to the daily budget.
+- `readOnly`: optional boolean, default `false`. For ordinary non-MCP HTTP routes only, explicitly declares that this exact route/method is side-effect-free so duplicate-write reservations are skipped. It never overrides MCP method or `tools/call` protection. Use narrow route rules; do not mark a wildcard containing write endpoints as read-only. Route rate limits, daily budgets and validation still apply. Semantic-loop detection follows the normal read-route default and can be changed with `semanticLoopDetection`.
 - `semanticLoopDetection`: optional boolean override. Defaults to enabled for non-mutating methods and disabled for `POST`, `PUT`, `PATCH`, `DELETE`, and MCP tool calls. Set `true` on a mutating route only when similar payloads genuinely indicate a loop in that workload.
 - `releaseWriteOn4xx`: optional boolean, default `false`. Set `true` only when the upstream API guarantees that every `4xx` response occurs before any side effect. Otherwise, non-`2xx` write outcomes remain `uncertain` and block retries until reconciled.
 - `validation`: `{ "action": "block" }` or `{ "action": "webhook", "webhookUrl": "https://...", "timeoutMs": 3000 }`.
 
 Example:
+
+A search API that uses `POST` but only reads data can opt out of duplicate-write reservations on that exact route. Keep rate limits and other controls enabled:
+
+```json
+{
+  "path": "/v1/search",
+  "method": "POST",
+  "readOnly": true,
+  "maxPerWindow": 30,
+  "semanticLoopDetection": false
+}
+```
+
+This flag is only applied to non-MCP routes.
 
 ```json
 {

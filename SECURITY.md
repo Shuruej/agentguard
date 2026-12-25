@@ -23,7 +23,7 @@ The supported enforcement boundary is HTTP traffic that traverses the AgentGuard
 
 A report demonstrating a bypass around the documented HTTP enforcement path is in scope. A report involving an unprotected path that is explicitly outside that boundary should explain the deployment configuration and how the path was expected to be protected.
 
-MCP protocol retrieval/discovery methods such as `resources/read`, `resources/templates/list`, `prompts/get` and `completion/complete` are classified as reads. Operators may explicitly list side-effect-free MCP tool names in `mcp.readOnlyTools` to avoid duplicate-write false positives. This is a security-sensitive trust decision: only list tools whose implementation is verified to have no side effects. Unlisted tools remain protected as writes, and the allowlist does not disable route rate limits, budgets or validation.
+MCP protocol retrieval/discovery methods such as `resources/read`, `resources/templates/list`, `prompts/get` and `completion/complete` are classified as reads. Operators may also set route-level `readOnly: true` only when a specific ordinary HTTP route/method is guaranteed to have no side effects; avoid broad wildcard routes. This flag never overrides MCP `tools/call` or other MCP write protection. Operators may explicitly list side-effect-free MCP tool names in `mcp.readOnlyTools` to avoid duplicate-write false positives. This is a security-sensitive trust decision: only list tools whose implementation is verified to have no side effects. Unlisted tools remain protected as writes, and the allowlist does not disable route rate limits, budgets or validation.
 
 ## Supported versions
 

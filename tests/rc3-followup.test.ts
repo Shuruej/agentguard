@@ -118,6 +118,7 @@ describe("RC3 remaining review findings",()=>{
     expect(()=>validateConfig({...b,mcp:{enabled:true,paths:["/api/bridge*foo"]}})).toThrow(/wildcard/);
     expect(()=>validateConfig({...b,routes:[{path:"/api/*",method:"POST"},{path:"/api/pay",method:"POST"}]})).toThrow(/shadowed/);
     expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",maxPerWindow:0}]})).toThrow(/positive integer/);
+    expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",readOnly:"yes" as any}]})).toThrow(/readOnly must be a boolean/);
     expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",semanticLoopDetection:"yes" as any}]})).toThrow(/semanticLoopDetection/);
     expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",releaseWriteOn4xx:"yes" as any}]})).toThrow(/releaseWriteOn4xx/);
     expect(()=>validateConfig({...b,requestBodyTimeoutMs:100})).toThrow(/greater than or equal/);
@@ -138,7 +139,7 @@ describe("RC3 remaining review findings",()=>{
 
   it("allows repeated explicitly read-only MCP tools but protects unlisted tools as writes",async()=>{
     const store=newStore();
-    const cfg=base({maxSimilarCalls:1000,similarityThreshold:1,mcp:{enabled:true,readOnlyTools:["safe_echo"]},routes:[{path:"/mcp",method:"POST",maxPerWindow:1000}]});
+    const cfg=base({maxSimilarCalls:1000,similarityThreshold:1,mcp:{enabled:true,readOnlyTools:["safe_echo"]},routes:[{path:"/mcp",method:"POST",maxPerWindow:1000,readOnly:true}]});
     const request=(id:number,name:string)=>({method:"POST",path:"/mcp",query:"",headers:{"content-type":"application/json","x-api-key":"test-key"},remoteAddress:"127.0.0.1",body:Buffer.from(JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name,arguments:{record:"A-100"}}}))});
     const safeOne=await evaluateRequest(request(1,"safe_echo"),cfg,store);
     const safeTwo=await evaluateRequest(request(2,"safe_echo"),cfg,store);
@@ -169,6 +170,43 @@ describe("RC3 remaining review findings",()=>{
     expect((await evaluateRequest(request(20,"page-a"),cfg,store)).verdict).toBe("allowed");
     const limited=await evaluateRequest(request(21,"page-b"),cfg,store);
     expect(limited.verdict).toBe("blocked");expect(limited.reason).toBe("rate_limit_exceeded");
+  });
+
+  it("does not let route-level readOnly weaken unlisted MCP JSON-RPC methods",async()=>{
+    const store=newStore();
+    const cfg=base({maxSimilarCalls:1000,similarityThreshold:1,mcp:{enabled:true},routes:[{path:"/mcp",method:"POST",readOnly:true,maxPerWindow:100}]});
+    const replay=()=>({method:"POST",path:"/mcp",query:"",headers:{"content-type":"application/json","x-api-key":"test-key"},remoteAddress:"127.0.0.1",body:Buffer.from(JSON.stringify({jsonrpc:"2.0",id:1,method:"resources/subscribe",params:{uri:"file:///project/README.md"}}))});
+    expect((await evaluateRequest(replay(),cfg,store)).verdict).toBe("allowed");
+    const repeated=await evaluateRequest(replay(),cfg,store);
+    expect(repeated.verdict).toBe("blocked");expect(repeated.reason).toBe("duplicate_write_blocked");
+  });
+
+  it("allows an explicitly read-only HTTP POST route without treating it as a duplicate write",async()=>{
+    const store=newStore();
+    const cfg=base({maxSimilarCalls:1000,similarityThreshold:1,routes:[{path:"/search",method:"POST",readOnly:true,maxPerWindow:100}]});
+    const request=(term:string)=>({method:"POST",path:"/search",query:"",headers:{"content-type":"application/json","x-api-key":"test-key"},remoteAddress:"127.0.0.1",body:Buffer.from(JSON.stringify({query:term,limit:10}))});
+    const first=await evaluateRequest(request("agent guard"),cfg,store);
+    const repeated=await evaluateRequest(request("agent guard"),cfg,store);
+    expect(first.verdict).toBe("allowed");expect(repeated.verdict).toBe("allowed");
+  });
+
+  it("keeps rate limits, budget and validation active on explicitly read-only HTTP POST routes",async()=>{
+    const request=(term:string)=>({method:"POST",path:"/search",query:"",headers:{"content-type":"application/json","x-api-key":"test-key"},remoteAddress:"127.0.0.1",body:Buffer.from(JSON.stringify({query:term,limit:10}))});
+    const rateStore=newStore();
+    const rateConfig=base({maxSimilarCalls:1000,similarityThreshold:1,routes:[{path:"/search",method:"POST",readOnly:true,maxPerWindow:1}]});
+    expect((await evaluateRequest(request("one"),rateConfig,rateStore)).verdict).toBe("allowed");
+    const limited=await evaluateRequest(request("two"),rateConfig,rateStore);
+    expect(limited.reason).toBe("rate_limit_exceeded");
+
+    const budgetStore=newStore();
+    const budgetConfig=base({maxSimilarCalls:1000,similarityThreshold:1,dailyBudgetUsd:0.001,routes:[{path:"/search",method:"POST",readOnly:true,maxPerWindow:100,costPerCallUsd:0.001}]});
+    expect((await evaluateRequest(request("one"),budgetConfig,budgetStore)).verdict).toBe("allowed");
+    expect((await evaluateRequest(request("two"),budgetConfig,budgetStore)).reason).toBe("budget_exceeded");
+
+    const validationStore=newStore();
+    const validationConfig=base({maxSimilarCalls:1000,similarityThreshold:1,routes:[{path:"/search",method:"POST",readOnly:true,maxPerWindow:100,validation:{action:"block"}}]});
+    const denied=await evaluateRequest(request("safe query"),validationConfig,validationStore);
+    expect(denied.reason).toBe("validation_rejected");
   });
 
   it("keeps route rate limits, budget limits and validation active for read-only MCP tools",async()=>{
