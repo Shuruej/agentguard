@@ -1,4 +1,4 @@
-﻿import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import { gzipSync } from "node:zlib";
 import { createConnection, type AddressInfo } from "node:net";
@@ -17,9 +17,28 @@ function store():Store{const s=createSqliteStore(":memory:");stores.push(s);retu
 function config(targetPort:number,routes:AgentGuardConfig["routes"],overrides:Partial<AgentGuardConfig>={}):AgentGuardConfig{return {mode:"enforce",targetUrl:`http://127.0.0.1:${targetPort}`,listenPort:0,listenHost:"127.0.0.1",verifiedKeys:["good",KEY],defaultPolicy:"allow",dailyBudgetUsd:100,windowSec:60,maxSimilarCalls:1000,similarityThreshold:1,writeDedupWindowSec:60,routes,mcp:{enabled:true},webhookAllowedOrigins:overrides.webhookAllowedOrigins??(routes??[]).flatMap(route=>{try{return route.validation?.webhookUrl?[new URL(route.validation.webhookUrl).origin]:[];}catch{return [];}}),dbPath:":memory:",upstreamTimeoutMs:4000,requestBodyIdleTimeoutMs:15000,requestBodyTimeoutMs:120000,...overrides};}
 async function proxyFor(targetPort:number,routes:AgentGuardConfig["routes"],overrides:Partial<AgentGuardConfig>={}){const s=store();const p=createProxyServer(config(targetPort,routes,overrides),s);const a=await p.listen();return {proxy:p,port:a.port,store:s};}
 function rawRequest(port:number,path:string,body:Buffer,headers:Record<string,string>={}):Promise<{status:number;body:string}>{return new Promise((resolve,reject)=>{const req=httpRequest({hostname:"127.0.0.1",port,path,method:"POST",headers:{"content-length":String(body.length),...headers}},res=>{const chunks:Buffer[]=[];res.on("data",c=>chunks.push(c));res.on("end",()=>resolve({status:res.statusCode??0,body:Buffer.concat(chunks).toString("utf8")}));});req.on("error",reject);req.end(body);});}
+function rawMethodRequest(port:number,method:string,path:string,headers:Record<string,string>={}):Promise<{status:number;body:string}>{return new Promise((resolve,reject)=>{const req=httpRequest({hostname:"127.0.0.1",port,path,method,headers},res=>{const chunks:Buffer[]=[];res.on("data",c=>chunks.push(c));res.on("end",()=>resolve({status:res.statusCode??0,body:Buffer.concat(chunks).toString("utf8")}));});req.on("error",reject);req.end();});}
 afterEach(async()=>{for(const s of stores.splice(0)){try{s.close();}catch{}}await Promise.all(servers.splice(0).map(s=>new Promise<void>(resolve=>{if(!s.listening)return resolve();(s as any).closeAllConnections?.();s.close(()=>resolve());})));});
 
 describe("AgentGuard RC3 reproduced-finding fixes",()=>{
+  it("allows separate MCP session DELETE teardowns without treating them as duplicate writes",async()=>{
+    const sessions:string[]=[];
+    const target=createServer((req,res)=>{if(req.method==="DELETE")sessions.push(String(req.headers["mcp-session-id"]??""));req.resume();res.statusCode=204;res.end();});
+    servers.push(target);const tp=await listen(target);const {proxy,port,store:s}=await proxyFor(tp,[{path:"/mcp",method:"POST",maxPerWindow:1,windowSec:60}]);
+    try{
+      const first=await rawMethodRequest(port,"DELETE","/mcp",{"x-api-key":KEY,"mcp-session-id":"session-one"});
+      const second=await rawMethodRequest(port,"DELETE","/mcp",{"x-api-key":KEY,"mcp-session-id":"session-two"});
+      expect(first.status).toBe(204);expect(second.status).toBe(204);expect(sessions).toEqual(["session-one","session-two"]);expect(s.getUnresolvedWrites(10)).toHaveLength(0);
+    }finally{await proxy.close();}
+  });
+  it("does not exempt MCP DELETE requests without a session identifier",async()=>{
+    let hits=0;const target=createServer((req,res)=>{hits++;req.resume();res.end("ok");});servers.push(target);const tp=await listen(target);const {proxy,port}=await proxyFor(tp,[{path:"/mcp",method:"DELETE",maxPerWindow:10}]);
+    try{
+      const first=await rawMethodRequest(port,"DELETE","/mcp",{"x-api-key":KEY});
+      const second=await rawMethodRequest(port,"DELETE","/mcp",{"x-api-key":KEY});
+      expect(first.status).toBe(200);expect(second.status).toBe(409);expect(hits).toBe(1);
+    }finally{await proxy.close();}
+  });
   it("rejects conflicting Authorization and x-api-key identities before forwarding",async()=>{
     let hits=0;const target=createServer((req,res)=>{hits++;req.resume();res.end("ok");});servers.push(target);const tp=await listen(target);const {proxy,port}=await proxyFor(tp,[{path:"/write",method:"POST",maxPerWindow:100}]);
     try{for(let i=0;i<4;i++){const r=await rawRequest(port,"/write",Buffer.from(JSON.stringify({same:true})),{"content-type":"application/json","authorization":"Bearer good","x-api-key":`rotating-${i}`,"connection":"x-api-key"});expect(r.status).toBe(400);expect(JSON.parse(r.body).error).toBe("conflicting_auth_headers");}expect(hits).toBe(0);}finally{await proxy.close();}

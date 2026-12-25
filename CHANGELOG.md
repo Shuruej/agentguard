@@ -4,6 +4,8 @@ All notable AgentGuard changes are recorded here. This project is currently in r
 
 ## 1.0.0-rc.3 - unreleased
 
+- Preserved trailing slashes in upstream paths and exempted MCP `DELETE` session teardown requests carrying `Mcp-Session-Id` from duplicate-write reservations; ordinary `DELETE` requests remain protected.
+
 - Preserved path casing on upstream forwarding while keeping case-insensitive canonical policy matching.
 - Classified MCP retrieval/discovery methods as reads and added an exact-name `mcp.readOnlyTools` allowlist for side-effect-free `tools/call` operations; unlisted tools remain protected as writes.
 - Added explicit route-level `readOnly: true` for side-effect-free ordinary HTTP endpoints; MCP method and tool-call protection is unchanged.

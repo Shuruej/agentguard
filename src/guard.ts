@@ -167,7 +167,8 @@ export async function evaluateRequest(
   const mcpRoute = isMcpRoute(canonicalPath, config);
   // JSON-RPC lifecycle exemptions apply only on configured MCP routes. A REST
   // endpoint must never gain an exemption by sending an MCP-shaped payload.
-  const mcpLifecycle = mcpEnabled && mcpRoute && isMcpLifecycle(body);
+  const mcpSessionTermination = mcpEnabled && mcpRoute && req.method.toUpperCase() === "DELETE" && Boolean(headerValue(req.headers, "mcp-session-id")?.trim());
+  const mcpLifecycle = mcpEnabled && mcpRoute && (isMcpLifecycle(body) || mcpSessionTermination);
   const toolsCall = mcpEnabled && mcpRoute && isMcpToolsCall(body);
   const readOnlyToolCall = toolsCall && isReadOnlyMcpToolCall(body, config.mcp?.readOnlyTools);
   const readOnlyMcpMethod = mcpEnabled && mcpRoute && isMcpReadOnlyMethod(body);
