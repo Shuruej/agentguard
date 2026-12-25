@@ -37,9 +37,9 @@ for (const [subnet, prefix] of [
 ] as const) DENIED_IPV4.addSubnet(subnet, prefix, "ipv4");
 
 const DENIED_IPV6 = new BlockList();
-for (const [subnet, prefix] of [["2001:0::", 23], ["2001:db8::", 32], ["2001:10::", 28], ["2001:20::", 28], ["2002::", 16], ["3fff::", 20]] as const) DENIED_IPV6.addSubnet(subnet, prefix, "ipv6");
+for (const [subnet, prefix] of [["2001:0::", 23], ["2001:2::", 48], ["2001:db8::", 32], ["2001:10::", 28], ["2001:20::", 28], ["2002::", 16], ["3fff::", 20]] as const) DENIED_IPV6.addSubnet(subnet, prefix, "ipv6");
 
-function isGloballyRoutableAddress(address: string): boolean {
+export function isGloballyRoutableAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return !DENIED_IPV4.check(address, "ipv4");
   if (family !== 6) return false;

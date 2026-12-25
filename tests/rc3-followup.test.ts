@@ -9,7 +9,7 @@ import type { AddressInfo } from "node:net";
 import { createSqliteStore, type Store } from "../src/store.js";
 import { hashPayload, parseBody, tokenizePayload, jaccard, canonicalizePath, normalizePathForForwarding } from "../src/detectors.js";
 import { validateConfig, defaultConfig, loadConfig, type AgentGuardConfig } from "../src/config.js";
-import { runValidation } from "../src/validators.js";
+import { isGloballyRoutableAddress, runValidation } from "../src/validators.js";
 import { createProxyServer } from "../src/proxy.js";
 import { handleInspectionRequest } from "../src/guard.js";
 
@@ -80,6 +80,12 @@ describe("RC3 remaining review findings",()=>{
     const allowed = validateConfig({ ...base(), webhookAllowedOrigins: ["https://validator.example.test"], routes: [route] });
     expect(allowed.webhookAllowedOrigins).toEqual(["https://validator.example.test"]);
     expect(() => validateConfig({ ...base(), webhookAllowedOrigins: ["https://validator.example.test/decision"], routes: [route] })).toThrow(/exact origins/);
+  });
+
+  it("rejects IPv6 benchmarking addresses that are not globally reachable", () => {
+    expect(isGloballyRoutableAddress("2001:2::1")).toBe(false);
+    expect(isGloballyRoutableAddress("2001:2:0:ffff::1")).toBe(false);
+    expect(isGloballyRoutableAddress("2606:4700::1111")).toBe(true);
   });
 
   it("rejects webhook hostnames that resolve to loopback even when their origin is allowlisted", async () => {
