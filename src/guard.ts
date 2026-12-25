@@ -219,7 +219,9 @@ export async function evaluateRequest(
       detail: `count=${count} max=${route.maxPerWindow} windowSec=${windowSec}`
     };
   }
-  const shouldDetectSemanticLoop = route?.semanticLoopDetection ?? !isMutating;
+  // An explicitly allowlisted MCP read-only tool is safe to repeat with different arguments.
+  // Keep rate limits, budgets and validation active; only skip semantic-loop classification.
+  const shouldDetectSemanticLoop = !readOnlyToolCall && (route?.semanticLoopDetection ?? !isMutating);
   if (!violation && !mcpLifecycle && shouldDetectSemanticLoop && tokens.length > 0) {
     const windowSec = config.windowSec ?? 60;
     const maxSimilar = config.maxSimilarCalls ?? 3;

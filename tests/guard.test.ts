@@ -223,6 +223,61 @@ describe("duplicate write & MCP handling", () => {
     expect(randomKey.status).toBe(409);
   });
 
+  it("does not semantic-loop block allowlisted read-only MCP tools with varied arguments", async () => {
+    const store = newStore();
+    const cfg = baseConfig({
+      maxSimilarCalls: 3,
+      similarityThreshold: 0.8,
+      routes: [{ path: "/mcp", method: "POST", maxPerWindow: 6, semanticLoopDetection: true }],
+      mcp: { enabled: true, readOnlyTools: ["get_weather"] }
+    });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    const cities = ["Karachi", "Lahore", "Islamabad", "Peshawar", "Quetta", "Multan"];
+    for (const [index, city] of cities.entries()) {
+      const result = await evaluateRequest(makeReq("POST", "/mcp", {
+        headers,
+        body: { jsonrpc: "2.0", id: index + 1, method: "tools/call", params: { name: "get_weather", arguments: { city } } }
+      }), cfg, store);
+      expect(result.verdict).toBe("allowed");
+    }
+    const limited = await evaluateRequest(makeReq("POST", "/mcp", {
+      headers,
+      body: { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "get_weather", arguments: { city: "Hyderabad" } } }
+    }), cfg, store);
+    expect(limited.verdict).toBe("blocked");
+    expect(limited.reason).toBe("rate_limit_exceeded");
+  });
+
+  it("keeps budget and validation enforcement active for allowlisted read-only MCP tools", async () => {
+    const store = newStore();
+    const budgetConfig = baseConfig({
+      dailyBudgetUsd: 0.2,
+      routes: [{ path: "/mcp", method: "POST", costPerCallUsd: 0.1 }],
+      mcp: { enabled: true, readOnlyTools: ["get_weather"] }
+    });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    const call = (id: number) => makeReq("POST", "/mcp", {
+      headers,
+      body: { jsonrpc: "2.0", id, method: "tools/call", params: { name: "get_weather", arguments: { city: "Karachi" } } }
+    });
+    expect((await evaluateRequest(call(1), budgetConfig, store)).verdict).toBe("allowed");
+    expect((await evaluateRequest(call(2), budgetConfig, store)).verdict).toBe("allowed");
+    const overBudget = await evaluateRequest(call(3), budgetConfig, store);
+    expect(overBudget.verdict).toBe("blocked");
+    expect(overBudget.reason).toBe("budget_exceeded");
+
+    const webhook = createServer((req, res) => { req.resume(); res.statusCode = 403; res.end("denied"); });
+    servers.push(webhook);
+    const webhookPort = await listen(webhook);
+    const validationStore = newStore();
+    const validationConfig = baseConfig({
+      routes: [{ path: "/mcp", method: "POST", validation: { action: "webhook", webhookUrl: "http://127.0.0.1:" + webhookPort + "/validate", timeoutMs: 1000 } }],
+      mcp: { enabled: true, readOnlyTools: ["get_weather"] }
+    });
+    const rejected = await evaluateRequest(call(4), validationConfig, validationStore);
+    expect(rejected.verdict).toBe("blocked");
+    expect(rejected.reason).toBe("validation_rejected");
+  });
   it("honors mcp.enabled toggle", async () => {
     const storeOn = newStore();
     const cfgOn = baseConfig({ mcp: { enabled: true }, routes: [{ path: "/mcp", method: "POST", maxPerWindow: 1 }] });
