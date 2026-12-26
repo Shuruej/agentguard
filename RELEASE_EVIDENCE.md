@@ -67,7 +67,7 @@ These figures are regression measurements for this synthetic setup, not a capaci
 ## Remaining release blockers or explicit limitations
 
 - [ ] Latest CI run `51941807269` on commit `917bce9`: Ubuntu Node 22/24 and Windows Node 22/24 passed; Toxiproxy, Caddy edge, k6 and short soak passed. Both macOS jobs were queued at the time of this update. A preceding full six-job matrix passed in run `51940531595` on commit `892af48`.
-- [ ] Fresh independent security review against exact candidate commit `19a1189` (and any follow-up commit containing only CI/evidence corrections). The earlier Claude review was conditional, not a final pass. Resolve all new critical/high findings before release.
+- [ ] Fresh independent security review against exact candidate code commit `8789ff3703ffe6043a8275dd9c7aa20f0e5037c9`. The earlier Claude review was conditional, not a final pass. The earlier Claude review was conditional, not a final pass. Resolve all new critical/high findings before release.
 - [ ] Full MCP compatibility review remains incomplete: a focused header-forwarding test is not a complete OAuth authorization flow or full resources/prompts/completion/resumability/legacy-SSE compatibility certification. Document unsupported features and test the supported subset against real clients.
 - [ ] Real public-edge deployment verification is still required for the actual customer deployment. The Caddy CI fixture verifies a local TLS edge, not every production ingress/network topology.
 - [ ] Physical disk exhaustion, power loss, filesystem corruption and host crash durability have not been simulated. SQL-trigger failure tests are not equivalent to physical storage failure.
