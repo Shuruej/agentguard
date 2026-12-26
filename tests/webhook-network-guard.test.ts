@@ -106,7 +106,7 @@ describe("webhook address validation and DNS pinning", () => {
     expect(typeof options?.lookup).toBe("function");
     const lookup = options!.lookup as (
       hostname: string,
-      lookupOptions: { all?: boolean },
+      lookupOptions: { all?: boolean; family?: number },
       callback: (...args: unknown[]) => void
     ) => void;
 
@@ -117,6 +117,31 @@ describe("webhook address validation and DNS pinning", () => {
       });
     });
     expect(pinned).toEqual({ address: "1.1.1.1", family: 4 });
+    expect(mocks.dnsLookup).toHaveBeenCalledTimes(1);
+  });
+
+  it("pins all validated public DNS answers for automatic IPv4/IPv6 connection fallback", async () => {
+    const answers = [
+      { address: "2606:4700:4700::1111", family: 6 },
+      { address: "1.1.1.1", family: 4 }
+    ];
+    mocks.dnsLookup.mockResolvedValueOnce(answers);
+    const result = await runValidation(webhook, context, ["http://rebind.example.test"]);
+    expect(result.allow).toBe(true);
+    const options = mocks.requestOptions;
+    expect(options?.autoSelectFamily).toBe(true);
+    const lookup = options!.lookup as (
+      hostname: string,
+      lookupOptions: { all?: boolean; family?: number },
+      callback: (...args: unknown[]) => void
+    ) => void;
+    const pinned = await new Promise<Array<{ address: string; family: number }>>((resolve, reject) => {
+      lookup("rebind.example.test", { all: true }, (error, addresses) => {
+        if (error) reject(error);
+        else resolve(addresses as Array<{ address: string; family: number }>);
+      });
+    });
+    expect(pinned).toEqual(answers);
     expect(mocks.dnsLookup).toHaveBeenCalledTimes(1);
   });
 });

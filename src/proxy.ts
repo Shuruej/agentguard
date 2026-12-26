@@ -9,8 +9,7 @@ import { canonicalizePath, normalizePathForForwarding, InvalidPathError } from "
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_BUFFERED_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_CONCURRENT_BODY_READS = 32;
-let activeBodyReads = 0;
-let bufferedBodyBytes = 0;
+interface BodyCapacity { activeBodyReads: number; bufferedBodyBytes: number; }
 const PRUNE_INTERVAL_MS = 60_000;
 const PRUNE_AGE_MS = 24 * 60 * 60 * 1000;
 const SHUTDOWN_GRACE_PERIOD_MS = 30_000;
@@ -64,14 +63,17 @@ function filterResponseHeaders(headers: http.IncomingHttpHeaders): Record<string
 class BodyCapacityError extends Error { constructor(){ super("AgentGuard is at its concurrent request-body buffer limit."); this.name="BodyCapacityError"; } }
 class BodyTimeoutError extends Error { constructor(message: string){ super(message); this.name="BodyTimeoutError"; } }
 
-function readBody(req: http.IncomingMessage, idleTimeoutMs: number, totalTimeoutMs: number): Promise<{ body: Buffer; release: () => void }> {
+function readBody(req: http.IncomingMessage, idleTimeoutMs: number, totalTimeoutMs: number, capacity: BodyCapacity): Promise<{ body: Buffer; release: () => void }> {
   return new Promise((resolve, reject) => {
-    if (activeBodyReads >= MAX_CONCURRENT_BODY_READS) { req.resume(); reject(new BodyCapacityError()); return; }
-    activeBodyReads++;
+    const hasBody = req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"] ?? 0) > 0;
+    if (!hasBody) { resolve({ body: Buffer.alloc(0), release: () => undefined }); return; }
+    if (capacity.activeBodyReads >= MAX_CONCURRENT_BODY_READS) { req.resume(); reject(new BodyCapacityError()); return; }
+    capacity.activeBodyReads++;
     const chunks: Buffer[] = [];
     let total = 0;
     let settled = false;
     let released = false;
+    let readSlotReleased = false;
     let idleTimer: ReturnType<typeof setTimeout>;
     const totalTimer = setTimeout(() => fail(new BodyTimeoutError("Request body exceeded the maximum receive time.")), totalTimeoutMs);
     const resetIdleTimer = (): void => {
@@ -79,11 +81,16 @@ function readBody(req: http.IncomingMessage, idleTimeoutMs: number, totalTimeout
       idleTimer = setTimeout(() => fail(new BodyTimeoutError("Request body was idle for too long.")), idleTimeoutMs);
     };
     const cleanupTimers = (): void => { clearTimeout(idleTimer); clearTimeout(totalTimer); };
+    const releaseReadSlot = (): void => {
+      if (readSlotReleased) return;
+      readSlotReleased = true;
+      capacity.activeBodyReads = Math.max(0, capacity.activeBodyReads - 1);
+    };
     const release = (): void => {
       if (released) return;
       released = true;
-      activeBodyReads = Math.max(0, activeBodyReads - 1);
-      bufferedBodyBytes = Math.max(0, bufferedBodyBytes - total);
+      releaseReadSlot();
+      capacity.bufferedBodyBytes = Math.max(0, capacity.bufferedBodyBytes - total);
     };
     const fail = (error: Error): void => {
       if (settled) return;
@@ -98,15 +105,16 @@ function readBody(req: http.IncomingMessage, idleTimeoutMs: number, totalTimeout
       if (settled) return;
       resetIdleTimer();
       if (total + chunk.length > MAX_BODY_BYTES) { fail(new PayloadTooLargeError()); return; }
-      if (bufferedBodyBytes + chunk.length > MAX_BUFFERED_BODY_BYTES) { fail(new BodyCapacityError()); return; }
+      if (capacity.bufferedBodyBytes + chunk.length > MAX_BUFFERED_BODY_BYTES) { fail(new BodyCapacityError()); return; }
       chunks.push(chunk);
       total += chunk.length;
-      bufferedBodyBytes += chunk.length;
+      capacity.bufferedBodyBytes += chunk.length;
     });
     req.on("end", () => {
       if (settled) return;
       settled = true;
       cleanupTimers();
+      releaseReadSlot();
       const body = Buffer.concat(chunks, total);
       chunks.length = 0;
       resolve({ body, release });
@@ -127,7 +135,8 @@ function forward(
   query: string,
   releaseWriteOn4xx: boolean,
   routeTimeoutMs: number | undefined,
-  activeUpstreams: Set<http.ClientRequest>
+  activeUpstreams: Set<http.ClientRequest>,
+  releaseBodyBuffer: () => void
 ): Promise<WriteOutcome> {
   return new Promise((resolve) => {
     let settled = false;
@@ -135,6 +144,7 @@ function forward(
     let upstreamRequest: http.ClientRequest | undefined;
     const finish = (outcome: WriteOutcome): void => {
       if (settled) return;
+      releaseBodyBuffer();
       settled = true;
       if (upstreamRequest) activeUpstreams.delete(upstreamRequest);
       resolve(outcome);
@@ -177,6 +187,7 @@ function forward(
     });
     upstreamRequest = upstream;
     activeUpstreams.add(upstream);
+    upstream.once("finish", releaseBodyBuffer);
     res.once("close", () => {
       if (!res.writableFinished) {
         upstreamResponse?.destroy(new Error("downstream client disconnected"));
@@ -186,6 +197,7 @@ function forward(
 
     upstream.on("timeout", () => upstream.destroy(new Error("upstream timeout")));
     upstream.on("error", (err: NodeJS.ErrnoException) => {
+      releaseBodyBuffer();
       // A refused fresh TCP connection with zero bytes written proves the request never reached upstream.
       const definitelyNotForwarded = err.code === "ECONNREFUSED"
         && upstream.reusedSocket !== true;
@@ -210,6 +222,7 @@ function forward(
 export function createProxyServer(config: AgentGuardConfig, store: Store): ProxyHandle {
   const target = new URL(config.targetUrl);
   const activeUpstreams = new Set<http.ClientRequest>();
+  const bodyCapacity: BodyCapacity = { activeBodyReads: 0, bufferedBodyBytes: 0 };
   let activeHandlers = 0;
   let serverClosed = false;
   let shuttingDown = false;
@@ -259,14 +272,29 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
 
   async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (await handleInspectionRequest(req, res, config, store)) return;
-    const rawTarget = String(req.url ?? "/");
-    const queryIndex = rawTarget.indexOf("?");
-    const rawPath = queryIndex >= 0 ? rawTarget.slice(0, queryIndex) : rawTarget;
-    const query = queryIndex >= 0 ? rawTarget.slice(queryIndex) : "";
+    let rawTarget = String(req.url ?? "/");
+    let rawPath: string;
+    let query: string;
+    if (/^https?:\/\//i.test(rawTarget)) {
+      let absolute: URL;
+      try { absolute = new URL(rawTarget); }
+      catch { throw new InvalidPathError("Absolute-form request target is not a valid HTTP URL."); }
+      if (absolute.origin !== target.origin || absolute.username || absolute.password || absolute.hash) {
+        throw new InvalidPathError("Absolute-form request target must use the configured upstream origin without credentials or a fragment.");
+      }
+      const match = /^https?:\/\/[^/?#]+([^?#]*)(\?[^#]*)?$/i.exec(rawTarget);
+      if (!match) throw new InvalidPathError("Absolute-form request target is malformed.");
+      rawPath = match[1] || "/";
+      query = match[2] || "";
+    } else {
+      const queryIndex = rawTarget.indexOf("?");
+      rawPath = queryIndex >= 0 ? rawTarget.slice(0, queryIndex) : rawTarget;
+      query = queryIndex >= 0 ? rawTarget.slice(queryIndex) : "";
+    }
     const canonicalPath = canonicalizePath(rawPath);
     const forwardingPath = normalizePathForForwarding(rawPath);
     const isMcpPath = isMcpRoute(canonicalPath, config);
-    const contentEncoding = String(req.headers["content-encoding"] ?? "identity").trim().toLowerCase();
+    const contentEncoding = String(req.headers["content-encoding"] ?? "identity").trim().toLowerCase() || "identity";
     if (isMcpPath && contentEncoding !== "identity") {
       req.resume();
       res.statusCode = 415;
@@ -277,7 +305,8 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
     const bodyResult = await readBody(
       req,
       config.requestBodyIdleTimeoutMs ?? 15000,
-      config.requestBodyTimeoutMs ?? 120000
+      config.requestBodyTimeoutMs ?? 120000,
+      bodyCapacity
     );
     try {
       const body = bodyResult.body;
@@ -318,7 +347,7 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
 
       res.setHeader("x-agentguard-verdict", decision.verdict);
       res.setHeader("x-agentguard-reason", decision.reason);
-      const outcome = await forward(req, res, target, body, config, canonicalPath, forwardingPath, query, decision.releaseWriteOn4xx === true, decision.upstreamTimeoutMs, activeUpstreams);
+      const outcome = await forward(req, res, target, body, config, canonicalPath, forwardingPath, query, decision.releaseWriteOn4xx === true, decision.upstreamTimeoutMs, activeUpstreams, bodyResult.release);
       if (decision.writeReservationId !== undefined) store.completeWrite(decision.writeReservationId, outcome);
     } finally {
       bodyResult.release();

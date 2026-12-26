@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { TextDecoder } from "node:util";
 import type { RouteConfig } from "./config.js";
 import type { Identity } from "./store.js";
@@ -26,6 +26,16 @@ const TOKEN_RE = /[\p{L}\p{N}]+|(?:\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{E
 export class InvalidPathError extends Error {
   constructor(message: string) { super(message); this.name = "InvalidPathError"; }
 }
+
+export class JsonNestingError extends Error {
+  constructor() { super("JSON nesting exceeds AgentGuard's safe canonicalization limit."); this.name = "JsonNestingError"; }
+}
+
+export class DuplicateJsonKeyError extends Error {
+  constructor() { super("Duplicate JSON object keys are not accepted on MCP routes."); this.name = "DuplicateJsonKeyError"; }
+}
+
+const MAX_JSON_NESTING_DEPTH = 128;
 
 /**
  * Canonical path for case-insensitive policy matching. Do not use this value
@@ -110,6 +120,16 @@ export function extractApiKey(headers: Record<string, string | string[] | undefi
   return null;
 }
 
+export function hasAmbiguousSecurityHeaders(headers: Record<string, string | string[] | undefined>): boolean {
+  for (const name of ["authorization", "x-api-key", "idempotency-key"]) {
+    const values = Object.entries(headers)
+      .filter(([key, value]) => key.toLowerCase() === name && value !== undefined)
+      .map(([, value]) => value);
+    if (values.length > 1 || values.some(value => Array.isArray(value) && value.length > 1)) return true;
+  }
+  return false;
+}
+
 export function hasConflictingApiCredentials(headers: Record<string, string | string[] | undefined>): boolean {
   const xApiKey = headerValue(headers, "x-api-key")?.trim();
   const authorization = headerValue(headers, "authorization");
@@ -124,7 +144,13 @@ export function classifyIdentity(
 ): Identity {
   const key = extractApiKey(headers);
   if (key) {
-    if (config.verifiedKeys && config.verifiedKeys.includes(key)) return "verified_agent";
+    const candidateDigest = createHash("sha256").update(key).digest();
+    let verified = false;
+    for (const expected of config.verifiedKeys ?? []) {
+      const expectedDigest = createHash("sha256").update(expected).digest();
+      verified = timingSafeEqual(candidateDigest, expectedDigest) || verified;
+    }
+    if (verified) return "verified_agent";
     return "unverified_agent";
   }
   const ua = headerValue(headers, "user-agent") ?? "";
@@ -183,8 +209,11 @@ export function parseBody(buf: Buffer | null, contentType?: string, parseJson = 
       const decoded = new TextDecoder("utf-8", { fatal: true }).decode(buf);
       const json = JSON.parse(decoded.replace(/^\uFEFF/, ""));
       return { raw: buf, json, isJson: true };
-    } catch {
-      return { raw: buf, json: null, isJson: false };
+    } catch (error) {
+      // JSON.parse may hit its own recursion ceiling before the bounded lossless
+      // scanner runs. Keep the JSON-candidate flag so hashing applies the same
+      // explicit nesting limit instead of silently treating the bytes as opaque.
+      return { raw: buf, json: null, isJson: error instanceof RangeError };
     }
   }
   return { raw: buf, json: null, isJson: false };
@@ -282,7 +311,7 @@ function normalizeNumberToken(token: string): string {
 
 const JSON_CONTROL_CHAR_RE = /[\u0000-\u001f]/;
 
-function canonicalJsonLossless(source: string, omitTopLevelId = false): string | null {
+function canonicalJsonLossless(source: string, omitTopLevelId = false, rejectDuplicateKeys = false): string | null {
   let i = 0;
   let isCanonical = true;
   const ws = (): void => {
@@ -322,17 +351,25 @@ function canonicalJsonLossless(source: string, omitTopLevelId = false): string |
     }
     throw new Error("unterminated JSON string");
   };
-  const parseValue = (omitId = false): string => {
-    ws(); const c = source[i]; if (c === '"') return parseString();
-    if (c === "[") { i++; ws(); const items:string[]=[]; if(source[i]==="]"){i++;return "[]";} while(true){items.push(parseValue());ws();if(source[i]==="]"){i++;break;}if(source[i++]!==",")throw new Error("invalid JSON array");}return "["+items.join(",")+"]"; }
-    if (c === "{") { i++;ws();const entries:Array<[string,string]>=[];if(source[i]==="}"){i++;return "{}";}while(true){ws();if(source[i]!== '"')throw new Error("invalid JSON key");const keyToken=parseString();const key=JSON.parse(keyToken) as string;ws();if(source[i++]!==":")throw new Error("missing colon");const v=parseValue();entries.push([key,v]);ws();if(source[i]==="}"){i++;break;}if(source[i++]!==",")throw new Error("invalid object");}const last=new Map<string,string>();for(const [k,v] of entries)last.set(k,v);if(last.size!==entries.length)isCanonical=false;const keys=[...last.keys()].filter(k=>!(omitId&&k==="id")).sort();if(omitId&&last.has("id"))isCanonical=false;const originalKeys=[...last.keys()].filter(k=>!(omitId&&k==="id"));if(keys.some((k,index)=>k!==originalKeys[index]))isCanonical=false;return "{"+keys.map(k=>JSON.stringify(k)+":"+last.get(k)).join(",")+"}"; }
+  const parseValue = (omitId = false, depth = 0): string => {
+    ws(); const c = source[i];
+    if ((c === "[" || c === "{") && depth >= MAX_JSON_NESTING_DEPTH) throw new JsonNestingError();
+    if (c === '"') return parseString();
+    if (c === "[") { i++; ws(); const items:string[]=[]; if(source[i]==="]"){i++;return "[]";} while(true){items.push(parseValue(false, depth + 1));ws();if(source[i]==="]"){i++;break;}if(source[i++]!==",")throw new Error("invalid JSON array");}return "["+items.join(",")+"]"; }
+    if (c === "{") { i++;ws();const entries:Array<[string,string]>=[];if(source[i]==="}"){i++;return "{}";}while(true){ws();if(source[i]!== '"')throw new Error("invalid JSON key");const keyToken=parseString();const key=JSON.parse(keyToken) as string;ws();if(source[i++]!==":")throw new Error("missing colon");const v=parseValue(false, depth + 1);entries.push([key,v]);ws();if(source[i]==="}"){i++;break;}if(source[i++]!==",")throw new Error("invalid object");}const last=new Map<string,string>();for(const [k,v] of entries)last.set(k,v);if(last.size!==entries.length){if(rejectDuplicateKeys)throw new DuplicateJsonKeyError();isCanonical=false;}const keys=[...last.keys()].filter(k=>!(omitId&&k==="id")).sort();if(omitId&&last.has("id"))isCanonical=false;const originalKeys=[...last.keys()].filter(k=>!(omitId&&k==="id"));if(keys.some((k,index)=>k!==originalKeys[index]))isCanonical=false;return "{"+keys.map(k=>JSON.stringify(k)+":"+last.get(k)).join(",")+"}"; }
     numberPattern.lastIndex = i;
     const num = numberPattern.exec(source);
     if (num && num.index === i) { i = numberPattern.lastIndex; const normalized = normalizeNumberToken(num[0]); if (normalized !== num[0]) isCanonical = false; return normalized; }
     for (const literal of ["true", "false", "null"]) if (source.startsWith(literal, i)) { i += literal.length; return literal; }
     throw new Error("invalid JSON value");
   };
-  const result=parseValue(omitTopLevelId);ws();if(i!==source.length)throw new Error("trailing JSON data");return isCanonical ? null : result;
+  const result=parseValue(omitTopLevelId, 0);ws();if(i!==source.length)throw new Error("trailing JSON data");return isCanonical ? null : result;
+}
+
+export function validateMcpJsonBody(body: ParsedBody): void {
+  if (!body.isJson || !body.raw) return;
+  const decoded = new TextDecoder("utf-8", { fatal: true }).decode(body.raw);
+  canonicalJsonLossless(decoded, false, true);
 }
 
 export function hashPayload(body: ParsedBody): string {
@@ -348,7 +385,10 @@ export function hashPayload(body: ParsedBody): string {
       const canonical = canonicalJsonLossless(text, isToolCall);
       if (canonical === null && !hasBom) h.update(body.raw);
       else h.update(canonical ?? text);
-    } catch { h.update(body.raw); }
+    } catch (error) {
+      if (error instanceof JsonNestingError) throw error;
+      h.update(body.raw);
+    }
   } else if (body.raw) h.update(body.raw);
   return h.digest("hex");
 }
@@ -360,7 +400,6 @@ export function hashWriteRequest(body: ParsedBody, method: string, path: string,
 export function pathMatches(pattern: string, path: string): boolean {
   if (pattern === path) return true;
   if (pattern.endsWith("*")) return path.startsWith(pattern.slice(0, -1));
-  if (pattern.endsWith("/")) return path.startsWith(pattern);
   return false;
 }
 

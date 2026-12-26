@@ -189,6 +189,9 @@ describe("RC3 remaining review findings",()=>{
     expect(validateConfig({...b,routes:[{path:"/x",method:"POST",semanticLoopDetection:true}]}).routes?.[0]?.semanticLoopDetection).toBe(true);
     expect(()=>validateConfig({...b,routes:[{path:"/x",method:"POST",validation:{action:"webhook",webhookUrl:"http://127.0.0.1:4000",timeoutMs:60000}}]})).toThrow(/timeoutMs/);
     expect(()=>validateConfig({...b,listenHost:"0.0.0.0"})).toThrow(/inspectionToken/);
+    expect(()=>validateConfig({...b,listenHost:"127.999.999.999"})).toThrow(/inspectionToken/);
+    expect(()=>validateConfig({...b,listenHost:"127.0.0.2"})).not.toThrow();
+    expect(()=>validateConfig({...b,routes:[{path:"/",method:"POST",readOnly:true}]})).not.toThrow();
     expect(()=>validateConfig({...b,listenHost:"0.0.0.0",inspectionToken:"short"})).toThrow(/32 characters/);
     expect(()=>validateConfig({...b,listenHost:"0.0.0.0",inspectionToken:"0123456789abcdef0123456789abcdef"})).not.toThrow();
   });

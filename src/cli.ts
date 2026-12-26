@@ -139,11 +139,15 @@ async function runDoctor(configPath: string, jsonOutput: boolean): Promise<void>
   }
 
   try {
-    const operationalStore = createSqliteStore(dbPath);
-    try {
-      const unresolved = operationalStore.getUnresolvedWrites(1000);
-      add("unresolved-writes", unresolved.length > 0 ? "warn" : "pass", unresolved.length > 0 ? `${unresolved.length} pending/uncertain write reservation(s); inspect with agentguard writes and reconcile only after checking upstream outcomes` : "No pending or uncertain write reservations");
-    } finally { operationalStore.close(); }
+    if (dbPath === ":memory:" || !existsSync(resolve(dbPath))) {
+      add("unresolved-writes", "warn", "No existing persistent database found; doctor did not create one and there are no persisted reservations to inspect");
+    } else {
+      const operationalStore = createSqliteStore(dbPath);
+      try {
+        const unresolved = operationalStore.getUnresolvedWrites(1000);
+        add("unresolved-writes", unresolved.length > 0 ? "warn" : "pass", unresolved.length > 0 ? `${unresolved.length} pending/uncertain write reservation(s); inspect with agentguard writes and reconcile only after checking upstream outcomes` : "No pending or uncertain write reservations");
+      } finally { operationalStore.close(); }
+    }
   } catch (error) {
     add("unresolved-writes", "fail", error instanceof Error ? error.message : String(error));
   }

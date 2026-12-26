@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
+import { isIP } from "node:net";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { canonicalizePath } from "./detectors.js";
 
@@ -143,7 +144,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
   if (r.agentIdHeader !== undefined && (typeof r.agentIdHeader !== "string" || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(r.agentIdHeader))) errors.push("agentIdHeader must be a valid HTTP header name");
   if (typeof r.agentIdHeader === "string" && ["authorization","x-api-key","x-agentguard-token","host","content-length","connection"].includes(r.agentIdHeader.toLowerCase())) errors.push("agentIdHeader cannot use a credential or reserved transport header");
   const listenHost = typeof r.listenHost === "string" ? r.listenHost.trim().toLowerCase() : "127.0.0.1";
-  const loopbackHost = listenHost === "localhost" || listenHost === "::1" || listenHost === "::ffff:127.0.0.1" || /^127(?:\.\d{1,3}){3}$/.test(listenHost);
+  const loopbackHost = listenHost === "localhost" || listenHost === "::1" || listenHost === "::ffff:127.0.0.1" || (isIP(listenHost) === 4 && listenHost.startsWith("127."));
   if (!loopbackHost && !(typeof r.inspectionToken === "string" && r.inspectionToken.length >= 32)) errors.push("inspectionToken must contain at least 32 characters when listenHost is not loopback");
   if (r.dbPath !== undefined && typeof r.dbPath !== "string") errors.push("dbPath must be a string");
   if (r.inspectionToken !== undefined && typeof r.inspectionToken !== "string") errors.push("inspectionToken must be a string");
@@ -199,7 +200,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
         if (!allowedMethods.has(method)) errors.push("routes[" + i + "].method is not an allowed HTTP method");
         if (typeof rt.path === "string" && rt.path.includes("*") && !rt.path.endsWith("*")) errors.push("routes[" + i + "].path wildcard is only allowed at the end");
         if (typeof rt.path === "string" && canonicalRoutePath) {
-          const prior = seenRoutes.find(x => (x.method === method || x.method === "*" || method === "*") && (x.path === canonicalRoutePath || (x.path.endsWith("*") && canonicalRoutePath.startsWith(x.path.slice(0,-1))) || (x.path.endsWith("/") && canonicalRoutePath.startsWith(x.path))));
+          const prior = seenRoutes.find(x => (x.method === method || x.method === "*" || method === "*") && (x.path === canonicalRoutePath || (x.path.endsWith("*") && canonicalRoutePath.startsWith(x.path.slice(0,-1)))));
           if (prior) errors.push("routes[" + i + "] is shadowed or duplicated by routes[" + prior.index + "]");
           seenRoutes.push({method,path:canonicalRoutePath,index:i});
         }

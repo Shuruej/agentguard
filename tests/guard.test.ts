@@ -306,9 +306,11 @@ describe("duplicate write & MCP handling", () => {
     const cfgOn = baseConfig({ mcp: { enabled: true }, routes: [{ path: "/mcp", method: "POST", maxPerWindow: 1 }] });
     const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: {} };
     const headers = { "x-api-key": VERIFIED_KEY };
-    for (let i = 0; i < 3; i++) {
-      expect((await evaluateRequest(makeReq("POST", "/mcp", { headers, body: init }), cfgOn, storeOn)).verdict).toBe("allowed");
-    }
+    expect((await evaluateRequest(makeReq("POST", "/mcp", { headers, body: init }), cfgOn, storeOn)).verdict).toBe("allowed");
+    const lifecycleLimited = await evaluateRequest(makeReq("POST", "/mcp", { headers, body: init }), cfgOn, storeOn);
+    expect(lifecycleLimited.verdict).toBe("blocked");
+    expect(lifecycleLimited.reason).toBe("rate_limit_exceeded");
+    expect((await evaluateRequest(makeReq("POST", "/mcp", { headers, body: init }), cfgOn, storeOn)).reason).toBe("rate_limit_exceeded");
 
     const storeOff = newStore();
     const cfgOff = baseConfig({ mcp: { enabled: false }, routes: [{ path: "/mcp", method: "POST", maxPerWindow: 1 }] });

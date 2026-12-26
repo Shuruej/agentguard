@@ -3,6 +3,14 @@
 All notable AgentGuard changes are recorded here. This project is currently in release-candidate development; no stable `1.0.0` release has been published.
 
 ## 1.0.0-rc.3 - unreleased
+- Fixed proxy-wide request-body capacity exhaustion: body-reader slots are scoped per proxy instance, bodyless requests do not consume slots, and slots are released immediately after body receipt rather than after long-lived upstream/SSE responses. Aggregate buffered-byte accounting remains active until the body buffer is released.
+- Bounded lossless JSON canonicalization to 128 nested containers and fail-closed with HTTP 400 rather than falling back to raw-byte hashing when the limit is exceeded.
+- Made route matching exact unless an explicit final `*` prefix wildcard is configured; `/` no longer matches every path. Trailing slash route configuration canonicalizes to an exact path.
+- Middleware now rejects request streams that close before `end`, preventing truncated payload evaluation, accounting or forwarding.
+- Applied configured route rate limits to MCP lifecycle methods and session teardown while retaining only duplicate-write and semantic-loop exemptions; a configured `POST` MCP route also supplies the cap for session `DELETE` at the same path; wildcard-method routes can cap all methods.
+- Rejected duplicate JSON object keys on MCP routes and duplicate credential/idempotency header arrays; compared verified API-key digests using constant-time equality.
+- Improved webhook dual-stack reliability by pinning every validated public DNS answer and allowing Node's automatic IPv4/IPv6 connection fallback without a second DNS lookup.
+- Treated empty Content-Encoding as identity, accepted valid same-origin absolute-form HTTP request targets, validated loopback IPv4 addresses with IP parsing, and made `agentguard doctor` avoid creating a missing operational database.
 - Improved doctor guidance for deny-by-default configurations with no routes, and documented fixed 30-day audit-event and 90-day settled-spend retention.
 - Made semantic-loop detection opt-in by default to avoid blocking ordinary polling/pagination; MCP classification now matches only configured paths, and the default upstream timeout is 120 seconds.
 - Reduced large-request CPU overhead by skipping unnecessary JSON object materialization and semantic tokenization, and using a linear-time scanner for lossless JSON number canonicalization while preserving strict UTF-8 handling. Tightened config validation for wildcard origins/tool names, wildcard read-only routes and target URL credentials.

@@ -12,6 +12,10 @@ import {
   tokenizePayload,
   jaccard,
   hashWriteRequest,
+  JsonNestingError,
+  DuplicateJsonKeyError,
+  validateMcpJsonBody,
+  hasAmbiguousSecurityHeaders,
   canonicalizePath,
   normalizePathForForwarding,
   matchRoute,
@@ -77,6 +81,9 @@ const INSTRUCTIONS: Record<string, string> = {
     "The daily budget for this agent has been exhausted. Stop making API calls until the budget resets at 00:00 UTC. Do not retry this request; return control to the user or wait until the next UTC day.",
   rate_limit_exceeded:
     "Rate limit exceeded for this route. Wait for the Retry-After period before sending another request. Do not retry immediately or in a tight loop.",
+  json_nesting_limit_exceeded: "The JSON body is nested too deeply to be safely fingerprinted. Reduce its nesting and retry.",
+  mcp_duplicate_json_keys: "The MCP JSON request contains duplicate object keys. Send an unambiguous JSON-RPC message.",
+  ambiguous_security_headers: "Send exactly one value for each credential and Idempotency-Key header.",
   semantic_loop_detected:
     "You appear to be repeating the same request with a very similar payload. Stop retrying. Use the results you already retrieved and choose a different action or a meaningfully different payload.",
   duplicate_write_blocked:
@@ -92,12 +99,15 @@ const INSTRUCTIONS: Record<string, string> = {
 const MESSAGES: Record<string, string> = {
   budget_exceeded: "Agent daily budget exceeded.",
   rate_limit_exceeded: "Per-route rate limit exceeded.",
+  json_nesting_limit_exceeded: "JSON nesting exceeds the safe canonicalization limit.",
+  mcp_duplicate_json_keys: "Duplicate JSON object keys are not accepted on MCP routes.",
   semantic_loop_detected: "Semantic loop detected: too many similar calls in the sliding window.",
   duplicate_write_blocked: "Duplicate write blocked: an identical payload is pending, committed, or uncertain in the dedup window.",
   idempotency_key_conflict: "Idempotency-Key conflict: this key was already used with a different payload.",
   default_policy_denied: "No route policy matched and defaultPolicy is deny.",
   validation_rejected: "Request rejected by validation hook.",
   conflicting_auth_headers: "Conflicting API credentials were supplied. Send one credential or the same credential in both headers.",
+  ambiguous_security_headers: "Duplicate credential or idempotency headers were rejected as ambiguous.",
   mcp_invalid_json: "MCP endpoints accept UTF-8 JSON request bodies only."
 };
 
@@ -163,6 +173,15 @@ export async function evaluateRequest(
   // Parse into an object only where protocol classification or a validation hook needs it.
   // Ordinary HTTP writes still receive lossless canonical fingerprinting from raw bytes.
   const body = parseBody(req.body, contentType, mcpRoute || Boolean(route?.validation));
+  let protocolViolation: Violation | null = null;
+  if (mcpRoute && body.isJson) {
+    try { validateMcpJsonBody(body); }
+    catch (error) {
+      if (error instanceof JsonNestingError) protocolViolation = { reason: "json_nesting_limit_exceeded", status: 400 };
+      else if (error instanceof DuplicateJsonKeyError) protocolViolation = { reason: "mcp_duplicate_json_keys", status: 400 };
+      else throw error;
+    }
+  }
   const routeKey = route
     ? `${(route.method ?? "*").toUpperCase()}:${route.path}`
     : `${req.method.toUpperCase()}:${canonicalPath}`;
@@ -171,6 +190,12 @@ export async function evaluateRequest(
   // endpoint must never gain an exemption by sending an MCP-shaped payload.
   const mcpSessionTermination = mcpEnabled && mcpRoute && req.method.toUpperCase() === "DELETE" && Boolean(headerValue(req.headers, "mcp-session-id")?.trim());
   const mcpLifecycle = mcpEnabled && mcpRoute && (isMcpLifecycle(body) || mcpSessionTermination);
+  // A POST-only MCP route still supplies the rate cap for DELETE session
+  // lifecycle requests at the same MCP path.
+  const lifecycleRateRoute = mcpLifecycle ? (route ?? matchRoute("POST", canonicalPath, config.routes ?? [])) : route;
+  const lifecycleRateRouteKey = lifecycleRateRoute
+    ? `${(lifecycleRateRoute.method ?? "*").toUpperCase()}:${lifecycleRateRoute.path}`
+    : routeKey;
   const toolsCall = mcpEnabled && mcpRoute && isMcpToolsCall(body);
   const readOnlyToolCall = toolsCall && isReadOnlyMcpToolCall(body, config.mcp?.readOnlyTools);
   const readOnlyMcpMethod = mcpEnabled && mcpRoute && isMcpReadOnlyMethod(body);
@@ -183,13 +208,24 @@ export async function evaluateRequest(
   const shouldDetectSemanticLoop = !readOnlyToolCall && (route?.semanticLoopDetection ?? false);
   const tokens = shouldDetectSemanticLoop ? tokenizePayload(body, req.query) : [];
   const idemKey = headerValue(req.headers, "idempotency-key")?.trim() || undefined;
-  const payloadHash = isMutating ? hashWriteRequest(body, req.method, req.fingerprintPath ?? canonicalPath, req.query) : "";
+  let payloadHash = "";
+  let violation: Violation | null = protocolViolation;
+  if (isMutating && !violation) {
+    try { payloadHash = hashWriteRequest(body, req.method, req.fingerprintPath ?? canonicalPath, req.query); }
+    catch (error) {
+      if (error instanceof JsonNestingError) violation = { reason: "json_nesting_limit_exceeded", status: 400 };
+      else throw error;
+    }
+  }
   const cost = route?.costPerCallUsd ?? 0;
   const day = utcDay(now);
 
-  let violation: Violation | null = null;
-  if (config.requireVerifiedKeys === true && identity !== "verified_agent") {
+  if (violation) {
+    // Preserve the explicit payload-complexity rejection below.
+  } else if (config.requireVerifiedKeys === true && identity !== "verified_agent") {
     violation = { reason: "verified_identity_required", status: 401, detail: "A configured verified API key is required." };
+  } else if (hasAmbiguousSecurityHeaders(req.headers)) {
+    violation = { reason: "ambiguous_security_headers", status: 400 };
   } else if (hasConflictingApiCredentials(req.headers)) {
     violation = { reason: "conflicting_auth_headers", status: 400 };
   } else if (mcpEnabled && mcpRoute && req.method.toUpperCase() === "POST" && req.body && req.body.length > 0 && !body.isJson) {
@@ -213,14 +249,14 @@ export async function evaluateRequest(
     }
   }
 
-  if (config.mode !== "enforce" && !violation && !mcpLifecycle && route && typeof route.maxPerWindow === "number") {
-    const windowSec = route.windowSec ?? config.windowSec ?? 60;
+  if (config.mode !== "enforce" && !violation && lifecycleRateRoute && typeof lifecycleRateRoute.maxPerWindow === "number") {
+    const windowSec = lifecycleRateRoute.windowSec ?? config.windowSec ?? 60;
     const since = now - windowSec * 1000;
-    const count = store.countRateHits(principalId, routeKey, since);
-    if (count >= route.maxPerWindow) violation = {
+    const count = store.countRateHits(principalId, lifecycleRateRouteKey, since);
+    if (count >= lifecycleRateRoute.maxPerWindow) violation = {
       reason: "rate_limit_exceeded", status: 429,
       retryAfterSec: Math.max(1, Math.ceil(windowSec)),
-      detail: `count=${count} max=${route.maxPerWindow} windowSec=${windowSec}`
+      detail: `count=${count} max=${lifecycleRateRoute.maxPerWindow} windowSec=${windowSec}`
     };
   }
   // An explicitly allowlisted MCP read-only tool is safe to repeat with different arguments.
@@ -260,11 +296,11 @@ export async function evaluateRequest(
   }
 
   if (config.mode === "enforce" && !violation) {
-    const windowSec = route?.windowSec ?? config.windowSec ?? 60;
+    const windowSec = lifecycleRateRoute?.windowSec ?? config.windowSec ?? 60;
     reservation = store.reserveRequest({
       principalId, day, amountUsd: cost, budgetLimitUsd: config.dailyBudgetUsd,
-      routeKey: !mcpLifecycle ? routeKey : undefined,
-      rateLimit: (!mcpLifecycle && route && typeof route.maxPerWindow === "number") ? route.maxPerWindow : undefined,
+      routeKey: lifecycleRateRouteKey,
+      rateLimit: lifecycleRateRoute && typeof lifecycleRateRoute.maxPerWindow === "number" ? lifecycleRateRoute.maxPerWindow : undefined,
       rateSinceTs: now - windowSec * 1000, ts: now,
       payloadHash: (isMutating && !mcpLifecycle) ? payloadHash : undefined,
       writeSinceTs: now - (config.writeDedupWindowSec ?? 60) * 1000,
@@ -313,16 +349,14 @@ export async function evaluateRequest(
   }
 
   const applyState = (): void => {
-    if (!mcpLifecycle) {
-      if (config.mode !== "enforce") store.addRateHit(principalId, routeKey, now);
-      if (shouldDetectSemanticLoop && tokens.length > 0) store.addLoopEvent(principalId, routeKey, tokens, now);
-    }
+    if (config.mode !== "enforce") store.addRateHit(principalId, lifecycleRateRouteKey, now);
+    if (!mcpLifecycle && shouldDetectSemanticLoop && tokens.length > 0) store.addLoopEvent(principalId, routeKey, tokens, now);
     if (config.mode !== "enforce" && isMutating && !mcpLifecycle) store.addWrite(principalId, routeKey, payloadHash, now, idemKey);
     if (cost > 0 && config.mode !== "enforce") store.addSpend(principalId, day, cost);
   };
 
   if (violation) {
-    if (config.mode === "enforce" || ["mcp_batch_not_supported", "mcp_invalid_json", "conflicting_auth_headers", "verified_identity_required"].includes(violation.reason)) {
+    if (config.mode === "enforce" || ["mcp_batch_not_supported", "mcp_invalid_json", "mcp_duplicate_json_keys", "json_nesting_limit_exceeded", "ambiguous_security_headers", "conflicting_auth_headers", "verified_identity_required"].includes(violation.reason)) {
       if (reservation) store.rollbackRequest(reservation, principalId, day, cost);
       else if (reservedSpend) store.refundSpend(principalId, day, cost);
       store.recordEvent({
@@ -438,7 +472,13 @@ async function readStream(req: any): Promise<Buffer | null> {
     });
     req.on("end", () => finish(Buffer.concat(chunks)));
     req.on("error", (err: Error) => { if (!done) { done = true; reject(err); } });
-    req.on("close", () => finish(Buffer.concat(chunks)));
+    req.on("close", () => {
+      if (!req.readableEnded) {
+        if (!done) { done = true; reject(new Error("Client disconnected before the request body completed.")); }
+        return;
+      }
+      finish(Buffer.concat(chunks));
+    });
   });
 }
 
@@ -482,7 +522,7 @@ export function createAgentGuard(config: AgentGuardConfig, store: Store): AgentG
     }
 
     const isMcpPath = isMcpRoute(canonicalPath, config);
-    const contentEncoding = String(req.headers?.["content-encoding"] ?? "identity").trim().toLowerCase();
+    const contentEncoding = String(req.headers?.["content-encoding"] ?? "identity").trim().toLowerCase() || "identity";
     if (isMcpPath && contentEncoding !== "identity") {
       req.resume?.();
       res.statusCode = 415;

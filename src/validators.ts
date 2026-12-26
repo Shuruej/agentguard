@@ -73,12 +73,12 @@ async function postWebhook(
   const startedAt = Date.now();
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const family = isIP(host);
-  let pinnedAddress: { address: string; family: number } | undefined;
+  let pinnedAddresses: Array<{ address: string; family: number }> = [];
 
   if (family !== 0) {
     // Literal IP destinations are permitted only because the operator has
     // explicitly allowlisted this exact origin in configuration.
-    pinnedAddress = { address: host, family };
+    pinnedAddresses = [{ address: host, family }];
   } else {
     let dnsTimer: ReturnType<typeof setTimeout> | undefined;
     let addresses;
@@ -94,7 +94,7 @@ async function postWebhook(
     }
     // Pin the validated address for the actual socket connection. This avoids
     // a second DNS lookup and closes the common DNS-rebinding time-of-check gap.
-    pinnedAddress = addresses[0];
+    pinnedAddresses = addresses;
   }
 
   const requestTimeoutMs = timeoutMs - (Date.now() - startedAt);
@@ -131,9 +131,16 @@ async function postWebhook(
     };
     if (url.protocol === "https:" && family === 0) options.servername = host;
     if (family === 0) {
-      const pinnedLookup = ((_: string, lookupOptions: { all?: boolean }, callback: (...args: unknown[]) => void) => {
-        if (lookupOptions?.all) callback(null, [pinnedAddress]);
-        else callback(null, pinnedAddress!.address, pinnedAddress!.family);
+      options.autoSelectFamily = true;
+      options.autoSelectFamilyAttemptTimeout = 250;
+      const pinnedLookup = ((_: string, lookupOptions: { all?: boolean; family?: number }, callback: (...args: unknown[]) => void) => {
+        if (lookupOptions?.all) {
+          callback(null, pinnedAddresses);
+          return;
+        }
+        const selected = pinnedAddresses.find(entry => !lookupOptions?.family || entry.family === lookupOptions.family) ?? pinnedAddresses[0];
+        if (!selected) callback(Object.assign(new Error("No validated webhook address matches the requested IP family."), { code: "ENOTFOUND" }));
+        else callback(null, selected.address, selected.family);
       }) as LookupFunction;
       options.lookup = pinnedLookup;
     }

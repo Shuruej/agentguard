@@ -7,6 +7,7 @@ import { createAgentGuard } from "../src/guard.js";
 import { createSqliteStore, type Store } from "../src/store.js";
 import type { AgentGuardConfig } from "../src/config.js";
 import { computePrincipalId, hashWriteRequest, parseBody } from "../src/detectors.js";
+import { EventEmitter } from "node:events";
 
 const KEY = "rc3-verified-key";
 const servers: Server[] = [];
@@ -24,7 +25,7 @@ describe("AgentGuard RC3 reproduced-finding fixes",()=>{
   it("allows separate MCP session DELETE teardowns without treating them as duplicate writes",async()=>{
     const sessions:string[]=[];
     const target=createServer((req,res)=>{if(req.method==="DELETE")sessions.push(String(req.headers["mcp-session-id"]??""));req.resume();res.statusCode=204;res.end();});
-    servers.push(target);const tp=await listen(target);const {proxy,port,store:s}=await proxyFor(tp,[{path:"/mcp",method:"POST",maxPerWindow:1,windowSec:60}]);
+    servers.push(target);const tp=await listen(target);const {proxy,port,store:s}=await proxyFor(tp,[{path:"/mcp",method:"POST",maxPerWindow:100,windowSec:60}]);
     try{
       const first=await rawMethodRequest(port,"DELETE","/mcp",{"x-api-key":KEY,"mcp-session-id":"session-one"});
       const second=await rawMethodRequest(port,"DELETE","/mcp",{"x-api-key":KEY,"mcp-session-id":"session-two"});
@@ -149,6 +150,251 @@ describe("AgentGuard RC3 reproduced-finding fixes",()=>{
       expect(response.status).toBe(400);
       expect(JSON.parse(response.body).error).toBe("mcp_invalid_json");
       expect(hits).toBe(0);
+    } finally { await proxy.close(); }
+  });
+
+  it("does not let the root route act as a prefix wildcard under defaultPolicy deny", async () => {
+    const s = store();
+    const guard = createAgentGuard(config(1, [{ path: "/", method: "POST", readOnly: true }], { defaultPolicy: "deny" }), s);
+    const request = { method: "POST", query: "", headers: { "x-api-key": KEY }, body: null, remoteAddress: "127.0.0.1" };
+    const nested = await guard.evaluate({ ...request, path: "/v1/payments" });
+    const root = await guard.evaluate({ ...request, path: "/" });
+    expect(nested.verdict).toBe("blocked");
+    expect(nested.reason).toBe("default_policy_denied");
+    expect(root.verdict).toBe("allowed");
+
+    const exact = createAgentGuard(config(1, [{ path: "/v1/", method: "POST" }], { defaultPolicy: "deny" }), store());
+    expect((await exact.evaluate({ ...request, path: "/v1" })).verdict).toBe("allowed");
+    const prefix = await exact.evaluate({ ...request, path: "/v1/payments" });
+    expect(prefix.verdict).toBe("blocked");
+    expect(prefix.reason).toBe("default_policy_denied");
+  });
+
+  it("rejects JSON beyond 128 nested containers instead of falling back to raw-byte hashes", async () => {
+    const s = store();
+    const guard = createAgentGuard(config(1, [{ path: "/write", method: "POST", maxPerWindow: 100 }]), s);
+    const headers = { "x-api-key": KEY, "content-type": "application/json" };
+    const withinLimit = Buffer.from('{"value":' + "[".repeat(127) + "0" + "]".repeat(127) + "}");
+    const accepted = await guard.evaluate({
+      method: "POST", path: "/write", query: "", headers,
+      body: withinLimit, remoteAddress: "127.0.0.1"
+    });
+    expect(accepted.verdict).toBe("allowed");
+    if (accepted.writeReservationId !== undefined) s.completeWrite(accepted.writeReservationId, "released");
+
+    const tooDeep = Buffer.from('{"value":' + "[".repeat(128) + "0" + "]".repeat(128) + "}");
+    const rejected = await guard.evaluate({
+      method: "POST", path: "/write", query: "", headers,
+      body: tooDeep, remoteAddress: "127.0.0.1"
+    });
+    expect(rejected.verdict).toBe("blocked");
+    expect(rejected.status).toBe(400);
+    expect(rejected.reason).toBe("json_nesting_limit_exceeded");
+    expect(s.getUnresolvedWrites(10)).toHaveLength(0);
+  });
+
+  it("applies configured rate limits to MCP lifecycle methods", async () => {
+    let hits = 0;
+    const target = createServer((req, res) => { hits++; req.resume(); res.end("ok"); });
+    servers.push(target);
+    const tp = await listen(target);
+    const { proxy, port } = await proxyFor(tp, [{ path: "/mcp", method: "POST", maxPerWindow: 2, windowSec: 60 }]);
+    const body = () => Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+    try {
+      expect((await rawRequest(port, "/mcp", body(), { "content-type": "application/json", "x-api-key": KEY })).status).toBe(200);
+      expect((await rawRequest(port, "/mcp", body(), { "content-type": "application/json", "x-api-key": KEY })).status).toBe(200);
+      const third = await rawRequest(port, "/mcp", body(), { "content-type": "application/json", "x-api-key": KEY });
+      expect(third.status).toBe(429);
+      expect(JSON.parse(third.body).error).toBe("rate_limit_exceeded");
+      expect(hits).toBe(2);
+    } finally { await proxy.close(); }
+  });
+
+  it("applies a POST MCP route's rate cap to session DELETE lifecycle requests", async () => {
+    let hits = 0;
+    const target = createServer((req, res) => { hits++; req.resume(); res.statusCode = 204; res.end(); });
+    servers.push(target);
+    const tp = await listen(target);
+    const { proxy, port } = await proxyFor(tp, [{ path: "/mcp", method: "POST", maxPerWindow: 2, windowSec: 60 }]);
+    const teardown = (session: string) => rawMethodRequest(port, "DELETE", "/mcp", { "x-api-key": KEY, "mcp-session-id": session });
+    try {
+      expect((await teardown("session-one")).status).toBe(204);
+      expect((await teardown("session-two")).status).toBe(204);
+      expect((await teardown("session-three")).status).toBe(429);
+      expect(hits).toBe(2);
+    } finally { await proxy.close(); }
+  });
+
+  it("releases body-reader capacity before long-lived upstream streams finish", async () => {
+    let streamed = 0;
+    const target = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        if (req.url === "/stream") {
+          streamed++;
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          res.write("data: connected\\n\\n");
+          return;
+        }
+        res.end("ordinary");
+      });
+    });
+    servers.push(target);
+    const tp = await listen(target);
+    const { proxy, port } = await proxyFor(tp, [
+      { path: "/stream", method: "POST", maxPerWindow: 100 },
+      { path: "/ordinary", method: "GET", maxPerWindow: 100 }
+    ]);
+    const clients: Array<ReturnType<typeof httpRequest>> = [];
+    const statuses: number[] = [];
+    try {
+      for (let i = 0; i < 35; i++) {
+        const req = httpRequest({ hostname: "127.0.0.1", port, path: "/stream", method: "POST", headers: { "content-type": "text/plain", "content-length": "2", "x-api-key": KEY } }, res => {
+          statuses.push(res.statusCode ?? 0);
+          res.on("data", () => undefined);
+        });
+        req.on("error", () => undefined);
+        req.end(String(i).padStart(2, "0"));
+        clients.push(req);
+      }
+      for (let i = 0; i < 100 && (streamed < 35 || statuses.length < 35); i++) await delay(10);
+      expect(streamed).toBe(35);
+      expect(statuses.filter(status => status === 200)).toHaveLength(35);
+      const ordinary = await rawMethodRequest(port, "GET", "/ordinary", { "x-api-key": KEY });
+      expect(ordinary.status).toBe(200);
+      expect(ordinary.body).toBe("ordinary");
+    } finally {
+      for (const client of clients) client.destroy();
+      await delay(50);
+      await proxy.close();
+    }
+  });
+
+  it("releases aggregate buffered-byte accounting after the upstream request body is sent, not after SSE ends", async () => {
+    const target = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write("data: accepted\\n\\n");
+      });
+    });
+    servers.push(target);
+    const tp = await listen(target);
+    const { proxy, port } = await proxyFor(tp, [{ path: "/large-stream", method: "POST", maxPerWindow: 100 }]);
+    const clients: Array<ReturnType<typeof httpRequest>> = [];
+    try {
+      for (let i = 0; i < 8; i++) {
+        const status = await new Promise<number>((resolve, reject) => {
+          const body = Buffer.alloc(9 * 1024 * 1024, i + 1);
+          const req = httpRequest({
+            hostname: "127.0.0.1", port, path: "/large-stream", method: "POST",
+            headers: { "content-type": "application/octet-stream", "content-length": String(body.length), "x-api-key": KEY }
+          }, res => {
+            res.on("data", () => undefined);
+            resolve(res.statusCode ?? 0);
+          });
+          req.on("error", reject);
+          clients.push(req);
+          req.end(body);
+        });
+        expect(status).toBe(200);
+      }
+    } finally {
+      for (const client of clients) client.destroy();
+      await delay(50);
+      await proxy.close();
+    }
+  });
+
+  it("rejects middleware request streams closed before end without calling next or charging spend", async () => {
+    const s = store();
+    const guard = createAgentGuard(config(1, [{ path: "/write", method: "POST", costPerCallUsd: 0.5, maxPerWindow: 10 }]), s);
+    const req: any = new EventEmitter();
+    req.url = "/write";
+    req.method = "POST";
+    req.headers = { "x-api-key": KEY, "content-type": "application/json" };
+    req.socket = { remoteAddress: "127.0.0.1" };
+    req.readableEnded = false;
+    req.resume = () => undefined;
+    let nextCalled = false;
+    const pending = guard.middleware(req, { setHeader() {}, end() {} }, () => { nextCalled = true; });
+    setImmediate(() => {
+      req.emit("data", Buffer.from('{"charge":1}'));
+      req.emit("close");
+    });
+    await expect(pending).rejects.toThrow(/disconnected before the request body completed/);
+    expect(nextCalled).toBe(false);
+    const principal = computePrincipalId({ "x-api-key": KEY }, "verified_agent", "127.0.0.1");
+    expect(s.getSpend(principal, new Date().toISOString().slice(0, 10))).toBe(0);
+  });
+
+  it("rejects duplicate JSON object keys on MCP routes before protocol classification", async () => {
+    let hits = 0;
+    const target = createServer((req, res) => { hits++; req.resume(); res.end("unexpected"); });
+    servers.push(target);
+    const tp = await listen(target);
+    const { proxy, port } = await proxyFor(tp, [{ path: "/mcp", method: "POST", maxPerWindow: 100 }]);
+    const ambiguous = Buffer.from('{"jsonrpc":"2.0","id":1,"method":"resources/read","method":"tools/call","params":{"name":"dangerous"}}');
+    try {
+      const response = await rawRequest(port, "/mcp", ambiguous, { "content-type": "application/json", "x-api-key": KEY });
+      expect(response.status).toBe(400);
+      expect(JSON.parse(response.body).error).toBe("mcp_duplicate_json_keys");
+      expect(hits).toBe(0);
+    } finally { await proxy.close(); }
+  });
+
+  it("rejects duplicate credential and idempotency header values", async () => {
+    const s = store();
+    const guard = createAgentGuard(config(1, [{ path: "/write", method: "POST", maxPerWindow: 10 }]), s);
+    const base = { method: "POST", path: "/write", query: "", body: Buffer.from('{"x":1}'), remoteAddress: "127.0.0.1" };
+    const credentials = await guard.evaluate({ ...base, headers: { "x-api-key": [KEY, "attacker"] } });
+    const mixedCase = await guard.evaluate({ ...base, headers: { "x-api-key": KEY, "X-API-Key": "attacker" } });
+    const idempotency = await guard.evaluate({ ...base, headers: { "x-api-key": KEY, "idempotency-key": ["same", "different"] } });
+    expect(credentials.reason).toBe("ambiguous_security_headers");
+    expect(credentials.status).toBe(400);
+    expect(mixedCase.reason).toBe("ambiguous_security_headers");
+    expect(mixedCase.status).toBe(400);
+    expect(idempotency.reason).toBe("ambiguous_security_headers");
+    expect(idempotency.status).toBe(400);
+  });
+
+  it("treats an empty Content-Encoding header as identity on MCP routes", async () => {
+    let hits = 0;
+    const target = createServer((req, res) => { hits++; req.resume(); res.end("ok"); });
+    servers.push(target);
+    const tp = await listen(target);
+    const { proxy, port } = await proxyFor(tp, [{ path: "/mcp", method: "POST", maxPerWindow: 10 }]);
+    const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+    try {
+      const response = await rawRequest(port, "/mcp", body, { "content-type": "application/json", "content-encoding": "", "x-api-key": KEY });
+      expect(response.status).toBe(200);
+      expect(hits).toBe(1);
+    } finally { await proxy.close(); }
+  });
+
+  it("accepts valid absolute-form HTTP request targets for the configured upstream origin", async () => {
+    let upstreamUrl = "";
+    const target = createServer((req, res) => { upstreamUrl = req.url ?? ""; req.resume(); res.end("ok"); });
+    servers.push(target);
+    const tp = await listen(target);
+    const { proxy, port } = await proxyFor(tp, [{ path: "/absolute", method: "GET", maxPerWindow: 10 }]);
+    try {
+      const response = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = httpRequest({
+          hostname: "127.0.0.1", port, method: "GET",
+          path: `http://127.0.0.1:${tp}/absolute?source=proxy`,
+          headers: { host: `127.0.0.1:${tp}`, "x-api-key": KEY }
+        }, res => {
+          const chunks: Buffer[] = [];
+          res.on("data", chunk => chunks.push(chunk));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+        });
+        req.on("error", reject);
+        req.end();
+      });
+      expect(response.status).toBe(200);
+      expect(response.body).toBe("ok");
+      expect(upstreamUrl).toBe("/absolute?source=proxy");
     } finally { await proxy.close(); }
   });
 
