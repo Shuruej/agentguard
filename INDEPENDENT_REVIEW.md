@@ -4,7 +4,7 @@
 
 Perform a fresh, adversarial, evidence-based review of AgentGuard as a self-hosted HTTP reverse proxy and Node.js middleware for AI-agent API traffic and HTTP-based MCP.
 
-Review exact candidate commit `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd` on branch `hardening/rc3-high-fix`. Do not rely on prior review summaries, existing CI badges or developer claims as proof. Clone the repository into a clean environment and reproduce important claims independently.
+Review exact candidate commit `bb1042546267c831505f92ea175205cbe58182d7` on branch `hardening/rc3-high-fix`. Do not rely on prior review summaries, existing CI badges or developer claims as proof. Clone the repository into a clean environment and reproduce important claims independently.
 
 Do not modify the reviewed branch. Use an external harness or a disposable review branch for experiments. Return findings and evidence; do not silently patch the product.
 
