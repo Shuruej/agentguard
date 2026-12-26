@@ -81,6 +81,17 @@ describe("webhook address validation and DNS pinning", () => {
     }
   });
 
+  it("rejects a hostname if any DNS answer is private, even when another answer is public", async () => {
+    mocks.dnsLookup.mockResolvedValue([
+      { address: "1.1.1.1", family: 4 },
+      { address: "fe80::1", family: 6 }
+    ]);
+    const result = await runValidation(webhook, context, ["http://rebind.example.test"]);
+    expect(result.allow).toBe(false);
+    expect(result.detail).toContain("private, local, link-local or special-use");
+    expect(mocks.httpRequest).not.toHaveBeenCalled();
+  });
+
   it("pins the validated DNS answer so a later rebinding answer is never consulted", async () => {
     mocks.dnsLookup
       .mockResolvedValueOnce([{ address: "1.1.1.1", family: 4 }])
