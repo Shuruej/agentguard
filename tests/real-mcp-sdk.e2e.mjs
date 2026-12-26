@@ -33,6 +33,24 @@ function createMcpServer() {
     restrictedExecutions++;
     return { content: [{ type: "text", text: `processed:${target}` }] };
   });
+  server.registerResource(
+    "status",
+    "agentguard://status",
+    { description: "AgentGuard status", mimeType: "text/plain" },
+    async (uri) => ({
+      contents: [{ uri: uri.href, text: "ready", mimeType: "text/plain" }]
+    })
+  );
+  server.registerPrompt(
+    "greeting",
+    {
+      description: "Greeting prompt",
+      argsSchema: { name: z.string() }
+    },
+    async ({ name }) => ({
+      messages: [{ role: "user", content: { type: "text", text: `Say hello to ${name}.` } }]
+    })
+  );
   return server;
 }
 
@@ -134,6 +152,10 @@ try {
   }
 
   const distinct = await client.callTool({ name: "safe_echo", arguments: { text: "different" } });
+  const listedResources = await client.listResources();
+  const resourceRead = await client.readResource({ uri: "agentguard://status" });
+  const listedPrompts = await client.listPrompts();
+  const promptRead = await client.getPrompt({ name: "greeting", arguments: { name: "Ada" } });
   let permissionDenied = false;
   let permissionError = "";
   try {
@@ -151,6 +173,10 @@ try {
     readOnlyDuplicateAllowed,
     readOnlyDuplicateError,
     distinctArgumentsAllowed: !distinct.isError,
+    resourcesListed: listedResources.resources.map((resource) => resource.uri),
+    resourceReadSucceeded: resourceRead.contents.some((content) => content.text === "ready"),
+    promptsListed: listedPrompts.prompts.map((prompt) => prompt.name),
+    promptReadSucceeded: promptRead.messages.some((message) => message.content?.text === "Say hello to Ada."),
     permissionDenied,
     permissionError,
     safeToolExecutions: safeExecutions,
@@ -165,6 +191,10 @@ try {
     first.isError ||
     !readOnlyDuplicateAllowed ||
     distinct.isError ||
+    !listedResources.resources.some((resource) => resource.uri === "agentguard://status") ||
+    !resourceRead.contents.some((content) => content.text === "ready") ||
+    !listedPrompts.prompts.some((prompt) => prompt.name === "greeting") ||
+    !promptRead.messages.some((message) => message.content?.text === "Say hello to Ada.") ||
     !permissionDenied ||
     safeExecutions !== 3 ||
     restrictedExecutions !== 0
