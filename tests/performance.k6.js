@@ -38,7 +38,8 @@ const params = {
 };
 
 export function readTraffic() {
-  const response = http.get(`${baseUrl}/k6/read?vu=${__VU}&iteration=${__ITER}`, params);
+  // Keep the URL stable: dynamic query IDs create a separate k6 time series per request.
+  const response = http.get(`${baseUrl}/k6/read`, params);
   const ok = check(response, {
     "read forwarded successfully": (r) => r.status === 200 && r.json("ok") === true,
   });
