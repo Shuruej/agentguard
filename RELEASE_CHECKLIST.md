@@ -22,6 +22,8 @@ This checklist is the release contract for v1. Scope is frozen: do not add produ
 
 ## Evidence record
 
+See [RELEASE_EVIDENCE.md](RELEASE_EVIDENCE.md) for the current measured results, environments and known gaps. Keep this checklist as the release decision contract.
+
 Record the commit SHA, date, environment, command, result and artifact/log location for every completed gate. A green CI badge does not substitute for the manual deployment, soak, package-install or independent-review gates.
 
 ## Release decision

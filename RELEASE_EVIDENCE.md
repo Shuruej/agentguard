@@ -1,0 +1,80 @@
+# AgentGuard v1.0.0 release evidence
+
+Last updated: 2026-12-26
+Candidate branch: `hardening/rc3-high-fix`
+
+This file records evidence for the current release candidate. It is not a production-readiness certification. Every result is tied to the tested environment and workload described below.
+
+## Verified on the current candidate
+
+| Gate | Evidence | Result |
+|---|---|---|
+| TypeScript build | `npm run build` on Windows, Node.js 24.15.0 | Pass |
+| Unit/integration suite | `npm test`, 10 test files, 124 tests | Pass |
+| Official MCP SDK E2E | `npm run test:mcp`, official client and server SDK | Pass |
+| Dependency security | `npm audit` and `npm audit --omit=dev` | 0 vulnerabilities reported |
+| Network fault injection | Authenticated Toxiproxy CI job | Pass |
+| TLS edge | Caddy TLS edge; HTTP/2 and HTTP/1.1 ALPN; inspection path hidden | Pass |
+| k6 load regression | 15 max VUs, 45-second read/write workload, GitHub Ubuntu Node 24 | Pass |
+| Short CI soak | 30-second traffic phase plus 60-second idle/GC drain, 8 workers | Pass |
+| Local extended soak | Windows development machine, 10-minute traffic phase plus 60-second idle/GC drain, 8 workers | Pass |
+| Package smoke test | Packed tarball installed into a separate temporary npm project; CLI init/version/doctor and package export checked | Pass |
+| CodeQL | JavaScript/TypeScript and GitHub Actions analyses | Pass on preceding workflow run; latest candidate run pending at time of update |
+
+## Load and soak measurements
+
+### GitHub Actions k6 profile
+
+- 363,289 HTTP requests over the 45-second traffic phase.
+- 0 failed requests; all 363,289 checks succeeded.
+- p95 request latency: 2.41 ms.
+- p99 request latency: 8.61 ms.
+- Maximum configured virtual users: 15 (12 readers and 3 writers).
+- Synthetic local upstream and in-memory test store on a GitHub-hosted Ubuntu runner.
+
+These figures are regression measurements for this synthetic setup, not a capacity promise or a production benchmark.
+
+### GitHub Actions short soak
+
+- 41,176 requests.
+- 0 failures.
+- 8 concurrent workers.
+- Total elapsed time: 90.026 seconds, including the 60-second idle/GC drain.
+- RSS growth: 5 MiB.
+- Request p95: 7.52 ms.
+- Health endpoint p95: 10.48 ms.
+
+### Local extended soak
+
+- 199,691 requests.
+- 0 failures.
+- 8 concurrent workers.
+- Total elapsed time: 660.026 seconds, including the 60-second idle/GC drain.
+- RSS growth: 34 MiB against a 128 MiB limit.
+- Request p95: 32.88 ms.
+- Health endpoint p95: 20.19 ms.
+
+## Specific regression coverage added
+
+- SQLite write failure: failed audit-event commit returns an error and the request is not forwarded upstream; after removing the injected failure, forwarding recovers.
+- SQLite transaction rollback and UTC daily-budget rollover.
+- Invalid database path rejection.
+- MCP read-method classification and OAuth bearer, `Last-Event-ID`, and protocol negotiation header forwarding.
+- IPv4 and IPv6 special-use address classification, mixed public/private DNS answer rejection, and use of a pinned DNS answer for the webhook socket.
+- Caddy edge smoke: HTTP/2 negotiated as `h2`, HTTP/1.1 negotiated as `http/1.1`, both forward ordinary health requests, and the public edge returns 404 for the inspection path.
+
+## Remaining release blockers or explicit limitations
+
+- [ ] Latest CI run must finish all six OS/Node matrix jobs; macOS jobs were still queued when this evidence was written.
+- [ ] Fresh independent security review against the exact candidate commit. The earlier Claude review was conditional, not a final pass. Resolve all new critical/high findings before release.
+- [ ] Full MCP compatibility review remains incomplete: a focused header-forwarding test is not a complete OAuth authorization flow or full resources/prompts/completion/resumability/legacy-SSE compatibility certification. Document unsupported features and test the supported subset against real clients.
+- [ ] Real public-edge deployment verification is still required for the actual customer deployment. The Caddy CI fixture verifies a local TLS edge, not every production ingress/network topology.
+- [ ] Physical disk exhaustion, power loss, filesystem corruption and host crash durability have not been simulated. SQL-trigger failure tests are not equivalent to physical storage failure.
+- [ ] Retention pruning and budget rollover need a complete lifecycle test with the configured 30-day event and 90-day settled-spend retention windows.
+- [ ] A 48-hour soak has not been run. The defined 10-minute local and 30-second CI traffic profiles are shorter tests.
+- [ ] Mutation testing and coverage-guided fuzzing are not integrated. Previous candidate tools were removed after dependency audits surfaced vulnerabilities; do not reintroduce them without a clean dependency/security review.
+- [ ] Production deployment must enforce network egress controls so an agent cannot bypass the proxy by calling upstream services directly. AgentGuard does not control shell, filesystem, browser, database, Docker, stdio MCP or other traffic outside its HTTP proxy/middleware boundary.
+
+## Release decision
+
+Do not tag or publish stable `v1.0.0` until all release-blocking items in `RELEASE_CHECKLIST.md` are either passed with evidence or explicitly accepted as documented limitations by the maintainer. The current candidate has substantial positive evidence, but it is not yet an independent security PASS or a complete production-readiness verdict.
