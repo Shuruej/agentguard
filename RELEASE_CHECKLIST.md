@@ -4,18 +4,19 @@ This checklist is the release contract for v1. Scope is frozen: do not add produ
 
 ## Release-blocking gates
 
-- [ ] **Cross-platform CI:** all six combinations pass: Node 22.13 and Node 24 on Ubuntu, Windows and macOS.
-- [ ] **Static analysis:** CodeQL completes successfully with no unresolved high-confidence critical/high findings.
-- [ ] **Dependencies:** `npm audit` and `npm audit --omit=dev` report zero known vulnerabilities at release time.
-- [ ] **Functional suite:** build, full Vitest suite and official MCP SDK integration pass on the release commit.
-- [ ] **Network resilience:** authenticated Toxiproxy integration passes latency, upstream timeout, reset-after-write, uncertain duplicate blocking and safe retry after proven-not-forwarded connection failure.
-- [ ] **Load regression:** k6 read/write profile passes with under 1% failed requests, p95 below 500 ms and p99 below 1,000 ms on the defined GitHub-hosted runner profile. These are regression thresholds, not customer-facing capacity guarantees.
-- [ ] **Longer soak:** a 10-minute concurrent soak plus 60-second idle/GC drain completes with zero request failures, health p95 below 500 ms and RSS growth no greater than 128 MiB on the recorded test machine.
-- [ ] **Persistence:** SQLite transaction rollback, restart/recovery, reconciliation, retention and UTC daily-budget rollover tests pass. Actual disk-full and power-loss behaviour must be tested or explicitly documented as an unverified limitation; a simulated SQL write failure is not equivalent to a physical disk failure.
-- [ ] **MCP compatibility:** tool-call protection, read-method classification, SSE streaming, OAuth bearer forwarding, `Last-Event-ID` and protocol negotiation headers pass. Any unsupported transport or protocol feature is documented.
-- [ ] **Webhook security:** exact-origin allowlisting, redirect rejection, response-size limits, non-public address rejection, DNS pinning and IPv4/IPv6 edge cases have reproducible tests.
+- [x] **Cross-platform CI:** all six combinations passed on candidate commit `b7aed84`: Node 22.13 and Node 24 on Ubuntu, Windows and macOS 15 Intel. Apple Silicon macOS is not covered.
+- [x] **Static analysis:** CodeQL completed successfully on candidate commit `b7aed84` (run `51951105169`).
+- [ ] **Security alert review:** inspect repository code-scanning alerts and resolve or explicitly accept any critical/high findings.
+- [x] **Dependencies:** `npm audit` and `npm audit --omit=dev` reported zero known vulnerabilities in the candidate CI matrix; re-run immediately before stable publication.
+- [x] **Functional suite:** build, full Vitest suite (124 tests across 10 files) and official MCP SDK integration pass on candidate commit `b7aed84`.
+- [x] **Network resilience:** authenticated Toxiproxy integration passed on candidate commit `b7aed84`, covering latency, upstream timeout, reset-after-write, uncertain duplicate blocking and safe retry after proven-not-forwarded connection failure.
+- [x] **Load regression:** k6 read/write profile passed on candidate commit `b7aed84`, within the defined failure and latency thresholds. These are regression thresholds, not customer-facing capacity guarantees.
+- [x] **Longer soak:** the 10-minute concurrent soak plus 60-second idle/GC drain completed with zero request failures, health p95 below 500 ms and RSS growth no greater than 128 MiB on the recorded Windows test machine.
+- [x] **Persistence:** SQLite transaction rollback, restart/recovery, reconciliation, retention boundaries and UTC daily-budget rollover tests pass. Physical disk-full, power-loss and filesystem-corruption behaviour remain explicitly documented as unverified limitations; SQL-trigger failure is not equivalent to physical storage failure.
+- [x] **MCP supported subset:** official SDK tests cover Streamable HTTP tools/list+call, resources/list+read and prompts/list+get; read-method classification, SSE response forwarding, OAuth bearer, `Last-Event-ID` and protocol negotiation header forwarding pass. Full OAuth authorization, completion, resumability and legacy-SSE compatibility remain unsupported/unverified and are documented.
+- [x] **Webhook security:** exact-origin allowlisting, redirect rejection, response-size limits, non-public address rejection, DNS pinning and IPv4/IPv6 edge cases have reproducible tests.
 - [ ] **Transport/deployment:** verify the documented HTTP/1.1 boundary behind a real TLS edge, including HTTP/2 negotiation, inspection-path isolation and proxy-bypass restrictions.
-- [ ] **Package smoke test:** create the npm tarball, install it into a clean temporary project, run the CLI version/init/doctor commands, and verify package exports.
+- [x] **Package smoke test:** the npm tarball was installed into a clean temporary project; CLI version/init/doctor commands and package exports were verified.
 - [ ] **Independent review:** provide an independent reviewer a fresh clone at the exact release commit. Resolve all critical/high findings and record accepted residual risks with evidence.
 - [ ] **Documentation:** quick start, config defaults, security boundaries, recovery/reconciliation, supported Node versions, deployment requirements and known limitations match the release artifact.
 - [ ] **Release hygiene:** clean working tree, reproducible build, changelog entry, version `1.0.0`, signed/tagged commit where available, and GitHub release artifact/checksums.

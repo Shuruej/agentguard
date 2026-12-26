@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-26
 Candidate branch: `hardening/rc3-high-fix`
-Candidate code commit: `8789ff3703ffe6043a8275dd9c7aa20f0e5037c9`
+Candidate code commit: `b7aed84c9ebca2410ca3087f67d5ea1ad37e9eac`
 
 This file records evidence for the current release candidate. It is not a production-readiness certification. Every result is tied to the tested environment and workload described below.
 
@@ -12,16 +12,16 @@ This file records evidence for the current release candidate. It is not a produc
 |---|---|---|
 | TypeScript build | `npm run build` on Windows, Node.js 24.15.0 | Pass |
 | Unit/integration suite | `npm test`, 10 test files, 124 tests | Pass |
-| Official MCP SDK E2E | `npm run test:mcp`, official client and server SDK | Pass |
+| Official MCP SDK E2E | `npm run test:mcp`, official client/server SDK over Streamable HTTP: tools list/call, resources list/read and prompts list/get | Pass |
 | Dependency security | `npm audit` and `npm audit --omit=dev` | 0 vulnerabilities reported |
 | Network fault injection | Authenticated Toxiproxy CI job | Pass |
 | TLS edge | Caddy TLS edge; HTTP/2 and HTTP/1.1 ALPN; inspection path hidden | Pass |
 | k6 load regression | 15 max VUs, 45-second read/write workload, GitHub Ubuntu Node 24 | Pass |
-| Short CI soak | 30-second traffic phase plus 60-second idle/GC drain, 8 workers | Pass |
+| Short CI soak | 30-second traffic phase plus 60-second idle/GC drain, 8 workers; bounded 5-second health and 10-second request probes; 5-minute job timeout | Pass |
 | Local extended soak | Windows development machine, 10-minute traffic phase plus 60-second idle/GC drain, 8 workers | Pass |
 | Package smoke test | Packed tarball installed into a separate temporary npm project; CLI init/version/doctor and package export checked | Pass |
-| Cross-platform CI | Run `51949467360`, commit `8789ff3703ffe6043a8275dd9c7aa20f0e5037c9`: Node 22.13 and Node 24 on Ubuntu, Windows and macOS 15 Intel; all six jobs passed, plus Toxiproxy, Caddy edge, k6 and short soak | Pass |
-| CodeQL | JavaScript/TypeScript and GitHub Actions analyses, run `51949467309` on candidate code commit `8789ff3703ffe6043a8275dd9c7aa20f0e5037c9` | Pass |
+| Cross-platform CI | Run `51951105183`, commit `b7aed84c9ebca2410ca3087f67d5ea1ad37e9eac`: Node 22.13 and Node 24 on Ubuntu, Windows and macOS 15 Intel; all six jobs passed, plus Toxiproxy, Caddy edge, k6 and bounded short soak | Pass |
+| CodeQL | JavaScript/TypeScript and GitHub Actions analyses, run `51951105169` on candidate code commit `b7aed84c9ebca2410ca3087f67d5ea1ad37e9eac` | Pass |
 
 ## Load and soak measurements
 
@@ -46,6 +46,15 @@ These figures are regression measurements for this synthetic setup, not a capaci
 - Request p95: 7.30 ms.
 - Health endpoint p95: 6.15 ms.
 
+### Local bounded-probe short soak
+
+- 20,956 requests.
+- 0 failures across 8 concurrent workers.
+- Total elapsed time: 90.020 seconds, including the 60-second idle/GC drain.
+- RSS growth: 28 MiB against a 128 MiB limit.
+- Request p95: 16.33 ms.
+- Health endpoint p95: 8.10 ms.
+
 ### Local extended soak
 
 - 199,691 requests.
@@ -61,15 +70,16 @@ These figures are regression measurements for this synthetic setup, not a capaci
 - SQLite write failure: failed audit-event commit returns an error and the request is not forwarded upstream; after removing the injected failure, forwarding recovers.
 - SQLite transaction rollback and UTC daily-budget rollover.
 - Invalid database path rejection.
-- MCP read-method classification and OAuth bearer, `Last-Event-ID`, and protocol negotiation header forwarding.
+- MCP read-method classification; official SDK E2E for Streamable HTTP tools/list+call, resources/list+read and prompts/list+get; OAuth bearer, `Last-Event-ID`, and protocol negotiation header forwarding.
 - IPv4 and IPv6 special-use address classification, mixed public/private DNS answer rejection, and use of a pinned DNS answer for the webhook socket.
 - Caddy edge smoke: HTTP/2 negotiated as `h2`, HTTP/1.1 negotiated as `http/1.1`, both forward ordinary health requests, and the public edge returns 404 for the inspection path.
+- Bounded CI runner recovery: default-branch workflow retries only macOS jobs cancelled with no runner ID/name and zero executed steps, capped at five run attempts; real test failures are not retried.
 
 ## Remaining release blockers or explicit limitations
 
-- [x] Cross-platform CI run `51949467360` on candidate code commit `8789ff3703ffe6043a8275dd9c7aa20f0e5037c9`: all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs passed; Toxiproxy, Caddy TLS edge/HTTP2, k6 and short soak also passed. The macOS ARM64 runner pool was unavailable during prior attempts, so Apple Silicon macOS is not covered by this run; macOS Intel is covered.
-- [ ] Fresh independent security review against exact candidate code commit `8789ff3703ffe6043a8275dd9c7aa20f0e5037c9`. The earlier Claude review was conditional, not a final pass. Resolve all new critical/high findings before release.
-- [ ] Full MCP compatibility review remains incomplete: a focused header-forwarding test is not a complete OAuth authorization flow or full resources/prompts/completion/resumability/legacy-SSE compatibility certification. Document unsupported features and test the supported subset against real clients.
+- [x] Cross-platform CI run `51951105183` on candidate code commit `b7aed84c9ebca2410ca3087f67d5ea1ad37e9eac`: all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs passed; Toxiproxy, Caddy TLS edge/HTTP2, k6 and bounded short soak also passed. Apple Silicon macOS is not covered by this run; macOS Intel is covered.
+- [ ] Fresh independent security review against exact candidate code commit `b7aed84c9ebca2410ca3087f67d5ea1ad37e9eac`. The earlier Claude review was conditional, not a final pass. Resolve all new critical/high findings before release.
+- [ ] Full MCP compatibility review remains incomplete: the supported Streamable HTTP subset now has official SDK coverage for tools/list+call, resources/list+read and prompts/list+get, plus read-method classification and SSE/header forwarding. Full OAuth authorization, completion behavior, resumability and legacy-SSE compatibility are not certified.
 - [ ] Real public-edge deployment verification is still required for the actual customer deployment. The Caddy CI fixture verifies a local TLS edge, not every production ingress/network topology.
 - [ ] Physical disk exhaustion, power loss, filesystem corruption and host crash durability have not been simulated. SQL-trigger failure tests are not equivalent to physical storage failure.
 - [ ] Store tests verify 29/31-day event retention boundaries, 89/91-day settled-spend boundaries, preservation of unresolved spend, and UTC daily-budget rollover. The periodic prune timer is implemented, but timer-driven pruning over a long-running process and maintenance under multi-process contention have not been independently exercised.
