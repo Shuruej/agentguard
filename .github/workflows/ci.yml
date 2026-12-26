@@ -81,7 +81,7 @@ jobs:
   performance:
     name: k6 load test / Ubuntu Node 24
     runs-on: ubuntu-latest
-    needs: [test, toxiproxy]
+    needs: [toxiproxy]
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -127,7 +127,7 @@ jobs:
   soak:
     name: Short soak / Ubuntu Node 24
     runs-on: ubuntu-latest
-    needs: [test, toxiproxy, performance]
+    needs: [performance]
     steps:
       - name: Check out source
         uses: actions/checkout@v7
