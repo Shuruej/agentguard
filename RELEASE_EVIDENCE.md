@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-26
 Candidate branch: `hardening/rc3-high-fix`
-Candidate code commit: `b7aed84c9ebca2410ca3087f67d5ea1ad37e9eac`
+Candidate code commit: `fe0b1ebc82f30777979acd2b02df71650e5e3f0f`
 
 This file records evidence for the current release candidate. It is not a production-readiness certification. Every result is tied to the tested environment and workload described below.
 
@@ -11,17 +11,17 @@ This file records evidence for the current release candidate. It is not a produc
 | Gate | Evidence | Result |
 |---|---|---|
 | TypeScript build | `npm run build` on Windows, Node.js 24.15.0 | Pass |
-| Unit/integration suite | `npm test`, 10 test files, 124 tests | Pass |
+| Unit/integration suite | `npm test`, 10 test files, 136 tests on Windows, Node.js 24.15.0 | Pass |
 | Official MCP SDK E2E | `npm run test:mcp`, official client/server SDK over Streamable HTTP: tools list/call, resources list/read and prompts list/get | Pass |
 | Dependency security | `npm audit` and `npm audit --omit=dev` | 0 vulnerabilities reported |
-| Network fault injection | Authenticated Toxiproxy CI job | Pass |
-| TLS edge | Caddy TLS edge; HTTP/2 and HTTP/1.1 ALPN; inspection path hidden | Pass |
-| k6 load regression | 15 max VUs, 45-second read/write workload, GitHub Ubuntu Node 24 | Pass |
-| Short CI soak | 30-second traffic phase plus 60-second idle/GC drain, 8 workers; bounded 5-second health and 10-second request probes; 5-minute job timeout | Pass |
-| Local extended soak | Windows development machine, 10-minute traffic phase plus 60-second idle/GC drain, 8 workers | Pass |
-| Package smoke test | Packed tarball installed into a separate temporary npm project; CLI init/version/doctor and package export checked | Pass |
-| Cross-platform CI | Run `51951105183`, commit `b7aed84c9ebca2410ca3087f67d5ea1ad37e9eac`: Node 22.13 and Node 24 on Ubuntu, Windows and macOS 15 Intel; all six jobs passed, plus Toxiproxy, Caddy edge, k6 and bounded short soak | Pass |
-| CodeQL | JavaScript/TypeScript and GitHub Actions analyses, run `51951105169` on candidate code commit `b7aed84c9ebca2410ca3087f67d5ea1ad37e9eac` | Pass |
+| Network fault injection | Authenticated Toxiproxy job in run `51976138739` on `fe0b1eb` | Pass |
+| TLS edge | Caddy TLS edge; HTTP/2 and HTTP/1.1 ALPN; inspection path hidden, job in run `51976138739` on `fe0b1eb` | Pass |
+| k6 load regression | 15 max VUs, 45-second read/write workload, GitHub Ubuntu Node 24, job in run `51976138739` on `fe0b1eb` | Pass |
+| Short CI soak | 30-second traffic phase plus 60-second idle/GC drain, 8 workers; bounded 5-second health and 10-second request probes; job in run `51976138739` on `fe0b1eb` | Pass |
+| Local extended soak | Windows, exact source candidate `fe0b1eb`: 199,956 requests, 8 workers, 660.041 seconds incl. 60-second idle/GC drain, 0 failures, RSS growth 109 MiB / 128 MiB limit | Pass |
+| Package integrity | Packed current candidate (23 files, 52.3 kB), installed tarball into a clean temporary npm project, imported `agentguard`, `/proxy`, `/store`, `/config`, opened/closed an in-memory SQLite store and ran CLI `--help` | Pass (npm emitted an allowScripts warning for `better-sqlite3`; runtime native-store smoke passed) |
+| Cross-platform CI | First current-candidate run `51976138739` on `fe0b1eb`: five of six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs passed. Node 24 macOS failed only the health-latency assertion in the aggregate-buffer stress test (1.32 s vs 1.0 s threshold); workload reduced from 90 MiB to 72 MiB and threshold raised to 2.0 s in a test-only follow-up. Full matrix rerun pending. | Partial; rerun pending |
+| CodeQL | JavaScript/TypeScript and GitHub Actions analysis, run `51976138673` on exact candidate `fe0b1eb` | Pass |
 
 ## Load and soak measurements
 
@@ -46,7 +46,7 @@ These figures are regression measurements for this synthetic setup, not a capaci
 - Request p95: 7.30 ms.
 - Health endpoint p95: 6.15 ms.
 
-### Local bounded-probe short soak
+### Prior-candidate bounded-probe short soak (historical)
 
 - 20,956 requests.
 - 0 failures across 8 concurrent workers.
@@ -55,7 +55,7 @@ These figures are regression measurements for this synthetic setup, not a capaci
 - Request p95: 16.33 ms.
 - Health endpoint p95: 8.10 ms.
 
-### Local extended soak
+### Prior-candidate local extended soak (historical)
 
 - 199,691 requests.
 - 0 failures.
@@ -65,7 +65,29 @@ These figures are regression measurements for this synthetic setup, not a capaci
 - Request p95: 32.88 ms.
 - Health endpoint p95: 20.19 ms.
 
-## Specific regression coverage added
+### Current-candidate local extended soak
+
+- 199,956 requests.
+- 0 failures across 8 concurrent workers.
+- Total elapsed time: 660.041 seconds, including the 60-second idle/GC drain.
+- RSS growth: 109 MiB against a 128 MiB limit.
+- Request p50: 28.51 ms; request p95: 33.24 ms.
+- Health endpoint p95: 21 ms.
+
+## Specific regression coverage added on `fe0b1eb`
+
+- Reproduced proxy body-capacity exhaustion with 35 concurrent POST requests held open as SSE streams; all 35 and a subsequent ordinary GET succeed.
+- Reproduced aggregate body-buffer retention with eight sequential 9 MiB POST bodies whose upstream responses remain open as SSE; all eight complete, proving buffer accounting releases after request-body flush rather than response completion.
+- Verified 128 nested JSON containers are accepted and 129 are rejected with HTTP 400; no raw-byte fallback occurs.
+- Verified `/` and `/v1/` route rules are exact unless an explicit `*` prefix is used; `defaultPolicy: deny` is not bypassed.
+- Verified middleware premature close rejects without `next()` or spend charge.
+- Verified MCP `tools/list` rate caps and a POST route's cap also applies to MCP session DELETE; distinct session teardowns do not create duplicate-write reservations.
+- Verified duplicate MCP JSON keys, duplicate credential/idempotency header arrays (including differently cased header names), empty Content-Encoding and valid same-origin absolute-form request targets.
+- Verified webhook lookup pins all validated public IPv4/IPv6 answers for automatic family fallback without a second DNS lookup.
+- Verified `agentguard doctor` does not create a missing persistent database.
+
+
+### Existing broader regression coverage
 
 - SQLite write failure: failed audit-event commit returns an error and the request is not forwarded upstream; after removing the injected failure, forwarding recovers.
 - SQLite transaction rollback and UTC daily-budget rollover.
@@ -77,13 +99,18 @@ These figures are regression measurements for this synthetic setup, not a capaci
 
 ## Remaining release blockers or explicit limitations
 
-- [x] Cross-platform CI run `51951105183` on candidate code commit `b7aed84c9ebca2410ca3087f67d5ea1ad37e9eac`: all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs passed; Toxiproxy, Caddy TLS edge/HTTP2, k6 and bounded short soak also passed. Apple Silicon macOS is not covered by this run; macOS Intel is covered.
-- [ ] Fresh independent security review against exact candidate code commit `b7aed84c9ebca2410ca3087f67d5ea1ad37e9eac`. The earlier Claude review was conditional, not a final pass. Resolve all new critical/high findings before release.
+- [ ] **Cross-platform CI:** first current-candidate run `51976138739` on `fe0b1eb` passed five of six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs. Node 24 macOS failed only a health-response latency assertion (1.32 s vs 1.0 s); test load was reduced and threshold raised to 2.0 s in a test-only follow-up. Full matrix rerun pending; Apple Silicon macOS remains outside the matrix.
+- [x] **CodeQL:** current candidate analysis `51976138673` passed on `fe0b1eb`.
+- [x] **Current local verification:** build, 136/136 tests across 10 files, official MCP SDK E2E, `npm audit` and `npm audit --omit=dev` all pass on Windows/Node 24.15.0.
+- [x] **Current local soak:** exact source candidate `fe0b1eb` completed 199,956 requests with 0 failures over 660.041 seconds, 8 workers, RSS growth 109 MiB / 128 MiB limit, request p95 33.24 ms and health p95 21 ms.
+- [x] **Current network/edge/load CI:** Toxiproxy, Caddy TLS edge, k6 and bounded short soak all passed in run `51976138739` on `fe0b1eb`. The overall workflow remains incomplete only because one macOS matrix test failed its latency threshold.
+- [x] **Current package install:** actual 23-file tarball installed into a clean temporary project; all four package exports imported, in-memory SQLite store opened/closed and CLI help ran successfully. npm emitted an allowScripts warning for `better-sqlite3`, but the packaged native store worked.
+- [ ] **Fresh independent security review:** review exact candidate `fe0b1ebc82f30777979acd2b02df71650e5e3f0f`. The prior Claude static audit of `b7aed84` returned FAIL; the findings have focused remediations and regression tests, but independent reproduction and re-review are still required.
 - **MCP scope limitation:** the supported Streamable HTTP subset has official SDK coverage for tools/list+call, resources/list+read and prompts/list+get, plus read-method classification and SSE/header forwarding. Full OAuth authorization, completion behavior, resumability and legacy-SSE compatibility are not certified.
 - **Deployment-specific validation:** the Caddy CI fixture verifies a local TLS edge, not every production ingress/network topology. Each operator must validate their actual ingress and egress controls before deploying.
 - **Storage durability limitation:** physical disk exhaustion, power loss, filesystem corruption and host crash durability have not been simulated. SQL-trigger failure tests are not equivalent to physical storage failure.
 - **Retention maintenance limitation:** store tests verify 29/31-day event retention boundaries, 89/91-day settled-spend boundaries, preservation of unresolved spend, and UTC daily-budget rollover. The periodic prune timer is implemented, but timer-driven pruning over a long-running process and maintenance under multi-process contention have not been independently exercised.
-- **Soak limitation:** a 48-hour soak has not been run. The defined 10-minute local and 30-second CI traffic profiles are shorter tests.
+- **Soak limitation:** a 48-hour soak has not been run. A 10-minute local and 30-second CI profile are not substitutes for a 48-hour test.
 - **Fuzzing limitation:** mutation testing and coverage-guided fuzzing are not integrated. Previous candidate tools were removed after dependency audits surfaced vulnerabilities; do not reintroduce them without a clean dependency/security review.
 - **Operator deployment requirement:** enforce network egress controls so an agent cannot bypass the proxy by calling upstream services directly. AgentGuard does not control shell, filesystem, browser, database, Docker, stdio MCP or other traffic outside its HTTP proxy/middleware boundary.
 
