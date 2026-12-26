@@ -53,14 +53,53 @@ jobs:
       - name: Audit production dependencies
         run: npm audit --omit=dev
 
-  soak:
-    name: Short soak / Ubuntu Node 24
+  toxiproxy:
+    name: Network fault injection / Ubuntu Node 24
     runs-on: ubuntu-latest
-    needs: test
     steps:
       - name: Check out source
         uses: actions/checkout@v7
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Start authenticated Toxiproxy in isolated runner
+        env:
+          TOXIPROXY_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          docker run -d --network host --name agentguard-toxiproxy -e TOXIPROXY_AUTH_TOKEN="$TOXIPROXY_AUTH_TOKEN" ghcr.io/shopify/toxiproxy:2.13.0
+          for attempt in {1..30}; do
+            if curl --fail --silent -H "Authorization: Bearer $TOXIPROXY_AUTH_TOKEN" http://127.0.0.1:8474/version; then exit 0; fi
+            sleep 1
+          done
+          docker logs agentguard-toxiproxy
+          exit 1
+
+      - name: Build and run network fault integration
+        env:
+          AGENTGUARD_TOXIPROXY_URL: http://127.0.0.1:8474
+          TOXIPROXY_AUTH_TOKEN: ${{ github.token }}
+        run: npm run test:toxiproxy
+
+      - name: Stop Toxiproxy
+        if: always()
+        run: docker rm -f agentguard-toxiproxy || true
+
+  soak:
+    name: Short soak / Ubuntu Node 24
+    runs-on: ubuntu-latest
+    needs: [test, toxiproxy]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
