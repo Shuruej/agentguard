@@ -15,14 +15,14 @@ This file records evidence for the current release candidate. It is not a produc
 | Unit/integration suite | `npm test`, 10 test files, 136 tests on Windows, Node.js 24.15.0, rerun after deterministic aggregate-buffer test adjustment on exact candidate `bb10425` | Pass |
 | Official MCP SDK E2E | `npm run test:mcp`, official client/server SDK over Streamable HTTP: tools list/call, resources list/read and prompts list/get | Pass |
 | Dependency security | `npm audit` and `npm audit --omit=dev` | 0 vulnerabilities reported |
-| Network fault injection | Authenticated Toxiproxy job in run `51978101464` on candidate tree `14aedde` | Pass |
-| TLS edge | Caddy TLS edge; HTTP/2 and HTTP/1.1 ALPN; inspection path hidden, job in run `51978101464` on candidate tree `14aedde` | Pass |
-| k6 load regression | 15 max VUs, 45-second read/write workload, GitHub Ubuntu Node 24, job in run `51978101464` on candidate tree `14aedde` | Pass |
-| Short CI soak | Run `51978101464` attempt 2, Ubuntu 26.04 / Node 24: 36,569 requests, 0 failures, 8 workers, 90.010 seconds incl. 60-second idle/GC drain, RSS growth 19 MiB / 128 MiB limit, request p95 9.12 ms, health p95 16.3 ms. First attempt transiently measured 142 MiB and failed the 128 MiB gate; immediate same-commit rerun passed at 19 MiB. Both attempts retained in evidence. | Pass on rerun; transient first-attempt RSS spike documented |
+| Network fault injection | Authenticated Toxiproxy job in run `51980312712` on candidate tree `c7f823b` | Pass |
+| TLS edge | Caddy TLS edge; HTTP/2 and HTTP/1.1 ALPN; inspection path hidden, job in run `51980312712` on candidate tree `c7f823b` | Pass |
+| k6 load regression | 15 max VUs, 45-second read/write workload, GitHub Ubuntu Node 24, job in run `51980312712` on candidate tree `c7f823b` | Pass |
+| Short CI soak | Run `51980312712`, Ubuntu 26.04 / Node 24: 63,606 requests, 0 failures, 8 workers, 90.008 seconds incl. 60-second idle/GC drain, RSS growth 8 MiB / 128 MiB limit, request p95 4.59 ms, health p95 9.46 ms. | Pass |
 | Local extended soak | Windows, exact source candidate `fe0b1eb`: 199,956 requests, 8 workers, 660.041 seconds incl. 60-second idle/GC drain, 0 failures, RSS growth 109 MiB / 128 MiB limit | Pass |
 | Package integrity | Packed current candidate (23 files, 52.3 kB), installed tarball into a clean temporary npm project, imported `agentguard`, `/proxy`, `/store`, `/config`, opened/closed an in-memory SQLite store and ran CLI `--help` | Pass (npm emitted an allowScripts warning for `better-sqlite3`; runtime native-store smoke passed) |
-| Cross-platform CI | Previous candidate tree `14aedde2fcbc4249bc09d855d6796d329c07b659` passed all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs in run `51978101464`, with Toxiproxy, Caddy TLS, k6 and short soak also passing. A later docs-only run `51979186036` exposed a timing race in the aggregate-buffer regression on Node 22 macOS. The deterministic test-only follow-up is exact candidate `bb1042546267c831505f92ea175205cbe58182d7`; local targeted test passes, full matrix rerun pending. | Prior candidate pass; current candidate pending |
-| CodeQL | Previous candidate tree `14aedde2fcbc4249bc09d855d6796d329c07b659` passed analysis in run `51978101457`; fresh CodeQL analysis on exact candidate `bb1042546267c831505f92ea175205cbe58182d7` is pending. | Previous candidate pass; current candidate pending |
+| Cross-platform CI | Run `51980312712` on branch head `c7f823b32f0e54f98507ea4a9c5d811d05f0224e`, including exact candidate code/test commit `bb1042546267c831505f92ea175205cbe58182d7`: all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs passed. Toxiproxy, Caddy TLS edge, k6 and short soak also passed. The prior docs-only run `51979186036` exposed a timing race in the aggregate-buffer test on Node 22 macOS; deterministic follow-up `bb10425` resolved it. | Pass, 6/6 matrix + supporting jobs |
+| CodeQL | JavaScript/TypeScript and GitHub Actions analysis, run `51980312828` on branch head `c7f823b32f0e54f98507ea4a9c5d811d05f0224e`, including exact candidate `bb1042546267c831505f92ea175205cbe58182d7` | Pass |
 
 ## Load and soak measurements
 
@@ -100,13 +100,14 @@ These figures are regression measurements for this synthetic setup, not a capaci
 
 ## Remaining release blockers or explicit limitations
 
-- [x] **Cross-platform CI:** run `51978101464` attempt 2 on exact candidate tree `14aedde2fcbc4249bc09d855d6796d329c07b659` passed all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs, plus Toxiproxy, Caddy TLS, k6 and short soak. Apple Silicon macOS remains outside the matrix.
-- [x] **CodeQL:** current candidate analysis `51978101457` passed on exact candidate tree `14aedde2fcbc4249bc09d855d6796d329c07b659`.
-- [x] **Current local verification:** build, 136/136 tests across 10 files, official MCP SDK E2E, `npm audit` and `npm audit --omit=dev` all pass on Windows/Node 24.15.0.
+- [x] **Cross-platform CI:** run `51980312712` on candidate tree `c7f823b` (including exact code/test commit `bb10425`) passed all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs, plus Toxiproxy, Caddy TLS, k6 and short soak. Apple Silicon macOS remains outside the matrix.
+- [x] **CodeQL:** current candidate analysis `51980312828` passed on candidate tree `c7f823b`.
+- [x] **Security alerts:** code-scanning alerts queried after run `51980312828`; zero open alerts returned.
+- [x] **Current local verification:** build, 136/136 tests across 10 files, official MCP SDK E2E, `npm audit` and `npm audit --omit=dev` all pass on Windows/Node 24.15.0. The full suite was rerun after the final deterministic test-only change in `bb10425`.
 - [x] **Current local soak:** exact source candidate `fe0b1eb` completed 199,956 requests with 0 failures over 660.041 seconds, 8 workers, RSS growth 109 MiB / 128 MiB limit, request p95 33.24 ms and health p95 21 ms.
-- [x] **Current network/edge/load CI:** Toxiproxy, Caddy TLS edge, k6 and bounded short soak passed in run `51978101464` attempt 2 on candidate tree `14aedde`.
+- [x] **Current network/edge/load CI:** Toxiproxy, Caddy TLS edge, k6 and bounded short soak passed in run `51980312712` on candidate tree `c7f823b`.
 - [x] **Current package install:** actual 23-file tarball installed into a clean temporary project; all four package exports imported, in-memory SQLite store opened/closed and CLI help ran successfully. npm emitted an allowScripts warning for `better-sqlite3`, but the packaged native store worked.
-- [ ] **Fresh independent security review:** review exact candidate `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd`. The prior Claude static audit of `b7aed84` returned FAIL; the findings have focused remediations and regression tests, but independent reproduction and re-review are still required.
+- [ ] **Fresh independent security review:** review exact candidate `bb1042546267c831505f92ea175205cbe58182d7`. The prior Claude static audit of `b7aed84` returned FAIL; the findings have focused remediations and regression tests, but independent reproduction and re-review are still required.
 - **MCP scope limitation:** the supported Streamable HTTP subset has official SDK coverage for tools/list+call, resources/list+read and prompts/list+get, plus read-method classification and SSE/header forwarding. Full OAuth authorization, completion behavior, resumability and legacy-SSE compatibility are not certified.
 - **Deployment-specific validation:** the Caddy CI fixture verifies a local TLS edge, not every production ingress/network topology. Each operator must validate their actual ingress and egress controls before deploying.
 - **Storage durability limitation:** physical disk exhaustion, power loss, filesystem corruption and host crash durability have not been simulated. SQL-trigger failure tests are not equivalent to physical storage failure.
