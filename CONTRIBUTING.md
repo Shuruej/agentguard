@@ -54,7 +54,9 @@ k6 run tests/performance.k6.js
 
 The CI profile is a short regression detector, not a capacity guarantee. Repeat tests on representative hardware and with realistic upstream latency, payload sizes, routes and storage before publishing deployment-specific performance claims.
 
-Edge verification requires a real HTTPS edge that negotiates HTTP/2 and HTTP/1.1 and blocks the AgentGuard inspection path:
+CI also runs a Caddy TLS-edge integration with a short-lived local certificate. It verifies HTTP/2 and HTTP/1.1 ALPN negotiation and confirms the inspection endpoint is hidden at the edge; this validates the documented fixture, not every possible production Caddy deployment.
+
+Edge verification against a deployed HTTPS edge still requires a real public endpoint:
 
 ```powershell
 $env:AGENTGUARD_EDGE_URL = "https://your-public-edge.example"

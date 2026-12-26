@@ -1,0 +1,8 @@
+:8443 {
+    @inspection path /__agentguard/*
+    respond @inspection 404
+
+    reverse_proxy 127.0.0.1:43119
+
+    tls /certs/edge.crt /certs/edge.key
+}
