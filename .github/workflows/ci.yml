@@ -183,6 +183,7 @@ jobs:
   soak:
     name: Short soak / Ubuntu Node 24
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [performance]
     steps:
       - name: Check out source
