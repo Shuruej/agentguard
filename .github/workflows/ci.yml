@@ -23,33 +23,25 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v7
-
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
           cache: npm
-
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
-
       - name: Build TypeScript
         run: npm run build
-
       - name: Run automated tests
         run: npm test
-
       - name: Run official MCP SDK integration
         run: npm run test:mcp
-
       - name: Verify HTTPS upstream TLS
         env:
           AGENTGUARD_HTTPS_UPSTREAM_URL: https://example.com/
         run: npm run test:https-upstream
-
       - name: Audit dependencies
         run: npm audit
-
       - name: Audit production dependencies
         run: npm audit --omit=dev
 
@@ -59,16 +51,13 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v7
-
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24.x
           cache: npm
-
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
-
       - name: Start authenticated Toxiproxy in isolated runner
         env:
           TOXIPROXY_AUTH_TOKEN: ${{ github.token }}
@@ -80,34 +69,75 @@ jobs:
           done
           docker logs agentguard-toxiproxy
           exit 1
-
       - name: Build and run network fault integration
         env:
           AGENTGUARD_TOXIPROXY_URL: http://127.0.0.1:8474
           TOXIPROXY_AUTH_TOKEN: ${{ github.token }}
         run: npm run test:toxiproxy
-
       - name: Stop Toxiproxy
         if: always()
         run: docker rm -f agentguard-toxiproxy || true
 
-  soak:
-    name: Short soak / Ubuntu Node 24
+  performance:
+    name: k6 load test / Ubuntu Node 24
     runs-on: ubuntu-latest
     needs: [test, toxiproxy]
     steps:
       - name: Check out source
         uses: actions/checkout@v7
-
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24.x
           cache: npm
-
       - name: Install locked dependencies
         run: npm ci --no-audit --no-fund
+      - name: Build TypeScript
+        run: npm run build
+      - name: Start isolated AgentGuard performance target
+        run: |
+          node tests/performance-target.mjs > /tmp/agentguard-performance.log 2>&1 &
+          echo $! > /tmp/agentguard-performance.pid
+          for attempt in {1..30}; do
+            if grep -q '"event":"ready"' /tmp/agentguard-performance.log; then
+              cat /tmp/agentguard-performance.log
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/agentguard-performance.log
+          exit 1
+      - name: Install k6
+        uses: grafana/setup-k6-action@v1.3.0
+        with:
+          k6-version: 1.8.2
+      - name: Run repeatable read/write load profile
+        env:
+          AGENTGUARD_K6_VUS: 12
+          AGENTGUARD_K6_DURATION: 45s
+        run: |
+          BASE_URL=$(sed -n 's/.*"baseUrl":"\([^"]*\)".*/\1/p' /tmp/agentguard-performance.log)
+          test -n "$BASE_URL"
+          AGENTGUARD_BASE_URL="$BASE_URL" k6 run tests/performance.k6.js
+      - name: Stop performance target
+        if: always()
+        run: |
+          if [ -f /tmp/agentguard-performance.pid ]; then kill "$(cat /tmp/agentguard-performance.pid)" || true; fi
 
+  soak:
+    name: Short soak / Ubuntu Node 24
+    runs-on: ubuntu-latest
+    needs: [test, toxiproxy, performance]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
       - name: Run short concurrent soak
         env:
           AGENTGUARD_SOAK_MS: 30000
