@@ -42,6 +42,18 @@ npm run test:toxiproxy
 
 The Toxiproxy HTTP API can create proxies to arbitrary upstreams. Keep its API bound to loopback or an isolated test network and require token authentication; never expose an unauthenticated Toxiproxy API to an untrusted network. The integration is intentionally separate from the default test suite and runs in a dedicated authenticated GitHub Actions job.
 
+The CI performance profile uses Grafana k6 to generate concurrent authenticated reads and unique writes against a disposable in-process upstream. It applies thresholds to request failures and p95/p99 latency. To run the same profile locally, install k6 separately, build the project, start the target in one terminal, and run the k6 script in another:
+
+```powershell
+npm run build
+node tests/performance-target.mjs
+# Copy the baseUrl printed by the target, then in another terminal:
+$env:AGENTGUARD_BASE_URL = "http://127.0.0.1:<printed-port>"
+k6 run tests/performance.k6.js
+```
+
+The CI profile is a short regression detector, not a capacity guarantee. Repeat tests on representative hardware and with realistic upstream latency, payload sizes, routes and storage before publishing deployment-specific performance claims.
+
 Edge verification requires a real HTTPS edge that negotiates HTTP/2 and HTTP/1.1 and blocks the AgentGuard inspection path:
 
 ```powershell
