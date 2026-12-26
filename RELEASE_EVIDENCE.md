@@ -2,7 +2,8 @@
 
 Last updated: 2026-12-26
 Candidate branch: `hardening/rc3-high-fix`
-Candidate code commit: `fe0b1ebc82f30777979acd2b02df71650e5e3f0f`
+Source code commit: `fe0b1ebc82f30777979acd2b02df71650e5e3f0f`
+Exact candidate commit (including cross-platform regression-test follow-up): `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd`
 
 This file records evidence for the current release candidate. It is not a production-readiness certification. Every result is tied to the tested environment and workload described below.
 
@@ -105,7 +106,7 @@ These figures are regression measurements for this synthetic setup, not a capaci
 - [x] **Current local soak:** exact source candidate `fe0b1eb` completed 199,956 requests with 0 failures over 660.041 seconds, 8 workers, RSS growth 109 MiB / 128 MiB limit, request p95 33.24 ms and health p95 21 ms.
 - [x] **Current network/edge/load CI:** Toxiproxy, Caddy TLS edge, k6 and bounded short soak all passed in run `51976138739` on `fe0b1eb`. The overall workflow remains incomplete only because one macOS matrix test failed its latency threshold.
 - [x] **Current package install:** actual 23-file tarball installed into a clean temporary project; all four package exports imported, in-memory SQLite store opened/closed and CLI help ran successfully. npm emitted an allowScripts warning for `better-sqlite3`, but the packaged native store worked.
-- [ ] **Fresh independent security review:** review exact candidate `fe0b1ebc82f30777979acd2b02df71650e5e3f0f`. The prior Claude static audit of `b7aed84` returned FAIL; the findings have focused remediations and regression tests, but independent reproduction and re-review are still required.
+- [ ] **Fresh independent security review:** review exact candidate `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd`. The prior Claude static audit of `b7aed84` returned FAIL; the findings have focused remediations and regression tests, but independent reproduction and re-review are still required.
 - **MCP scope limitation:** the supported Streamable HTTP subset has official SDK coverage for tools/list+call, resources/list+read and prompts/list+get, plus read-method classification and SSE/header forwarding. Full OAuth authorization, completion behavior, resumability and legacy-SSE compatibility are not certified.
 - **Deployment-specific validation:** the Caddy CI fixture verifies a local TLS edge, not every production ingress/network topology. Each operator must validate their actual ingress and egress controls before deploying.
 - **Storage durability limitation:** physical disk exhaustion, power loss, filesystem corruption and host crash durability have not been simulated. SQL-trigger failure tests are not equivalent to physical storage failure.

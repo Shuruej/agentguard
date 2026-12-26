@@ -4,7 +4,7 @@
 
 Repository: https://github.com/Shuruej/agentguard
 
-Review exact commit: `fe0b1ebc82f30777979acd2b02df71650e5e3f0f`
+Review exact commit: `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd`
 
 Branch: `hardening/rc3-high-fix`
 

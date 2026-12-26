@@ -2,12 +2,12 @@
 
 This checklist is the release contract for v1. Scope is frozen: do not add product features while these gates are open. A failed gate requires a focused fix and regression evidence; it does not authorize unrelated feature work.
 
-Current candidate: `fe0b1ebc82f30777979acd2b02df71650e5e3f0f` on `hardening/rc3-high-fix`.
+Current candidate: `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd` on `hardening/rc3-high-fix`.
 
 ## Release-blocking gates
 
-- [ ] **Cross-platform CI:** run the exact current candidate on Node 22.13 and Node 24 across Ubuntu, Windows and macOS 15 Intel. Prior candidate `b7aed84` passed all six combinations; that result is not inherited by `fe0b1eb`. Apple Silicon macOS remains outside the current matrix.
-- [x] **Static analysis:** CodeQL passed on current source candidate `fe0b1eb` in run `51976138673`.
+- [ ] **Cross-platform CI:** first run `51976138739` on source commit `fe0b1eb` passed five of six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs. Node 24 macOS failed only the health-latency assertion; the stress workload and threshold were adjusted in test-only commit `e1dcc3a`. Rerun the full matrix on exact candidate `e1dcc3a`; Apple Silicon macOS remains outside the matrix.
+- [x] **Static analysis:** CodeQL passed on source commit `fe0b1eb` in run `51976138673`; the exact candidate `e1dcc3a` adds only tests and review/release documentation on top of that source.
 - [x] **Security alert review:** repository code-scanning alerts were queried on 2026-12-26; no open alerts returned. Re-check immediately before stable publication and after current CodeQL run.
 - [x] **Dependencies:** `npm audit` and `npm audit --omit=dev` both reported zero known vulnerabilities on current candidate `fe0b1eb`; re-run immediately before stable publication.
 - [x] **Functional suite:** `npm run build`, `npm test` (136 tests across 10 files) and official MCP SDK integration pass on Windows, Node.js 24.15.0.
@@ -20,7 +20,7 @@ Current candidate: `fe0b1ebc82f30777979acd2b02df71650e5e3f0f` on `hardening/rc3-
 - [x] **TLS edge integration:** Caddy TLS fixture passed in run `51976138739` on current source candidate, including HTTP/2 and HTTP/1.1 ALPN negotiation and inspection-path isolation.
 - [ ] **Deployment-specific bypass controls:** before each deployment, verify that agents cannot reach upstream APIs directly around AgentGuard. This requires operator network-egress controls; AgentGuard cannot enforce traffic outside its proxy/middleware boundary.
 - [x] **Package smoke test:** 23-file, 52.3 kB tarball installed into a clean temporary npm project; all documented exports imported, in-memory SQLite opened/closed and CLI help ran. npm emitted an allowScripts warning for `better-sqlite3`, but the packaged native store passed runtime smoke.
-- [ ] **Independent review:** provide a fresh independent reviewer the exact current candidate `fe0b1ebc82f30777979acd2b02df71650e5e3f0f`. The prior Claude review of `b7aed84` returned FAIL from static analysis; all reported issues have focused fixes and local regression tests, but a fresh independent re-review is mandatory.
+- [ ] **Independent review:** provide a fresh independent reviewer the exact current candidate `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd`. The prior Claude review of `b7aed84` returned FAIL from static analysis; all reported issues have focused fixes and local regression tests, but a fresh independent re-review is mandatory.
 - [x] **Documentation:** README, configuration reference, contribution guide, security policy, changelog, example config, Caddy example, Claude security-review brief and Gemini external-developer acceptance brief updated. Quick start, defaults, security boundaries, recovery/reconciliation, Node 22.13+ support, deployment requirements, verified MCP subset and known limitations match the current candidate.
 
 ## Evidence record
