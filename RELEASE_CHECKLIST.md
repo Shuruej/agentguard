@@ -15,10 +15,11 @@ This checklist is the release contract for v1. Scope is frozen: do not add produ
 - [x] **Persistence:** SQLite transaction rollback, restart/recovery, reconciliation, retention boundaries and UTC daily-budget rollover tests pass. Physical disk-full, power-loss and filesystem-corruption behaviour remain explicitly documented as unverified limitations; SQL-trigger failure is not equivalent to physical storage failure.
 - [x] **MCP supported subset:** official SDK tests cover Streamable HTTP tools/list+call, resources/list+read and prompts/list+get; read-method classification, SSE response forwarding, OAuth bearer, `Last-Event-ID` and protocol negotiation header forwarding pass. Full OAuth authorization, completion, resumability and legacy-SSE compatibility remain unsupported/unverified and are documented.
 - [x] **Webhook security:** exact-origin allowlisting, redirect rejection, response-size limits, non-public address rejection, DNS pinning and IPv4/IPv6 edge cases have reproducible tests.
-- [ ] **Transport/deployment:** verify the documented HTTP/1.1 boundary behind a real TLS edge, including HTTP/2 negotiation, inspection-path isolation and proxy-bypass restrictions.
+- [x] **TLS edge integration:** the Caddy TLS fixture passed HTTP/2 and HTTP/1.1 ALPN negotiation and inspection-path isolation.
+- [ ] **Deployment-specific bypass controls:** before each deployment, verify that agents cannot reach upstream APIs directly around AgentGuard. This requires operator network-egress controls; AgentGuard cannot enforce traffic outside its proxy/middleware boundary.
 - [x] **Package smoke test:** the npm tarball was installed into a clean temporary project; CLI version/init/doctor commands and package exports were verified.
 - [ ] **Independent review:** provide an independent reviewer a fresh clone at the exact release commit. Resolve all critical/high findings and record accepted residual risks with evidence.
-- [ ] **Documentation:** quick start, config defaults, security boundaries, recovery/reconciliation, supported Node versions, deployment requirements and known limitations match the release artifact.
+- [x] **Documentation:** README, configuration reference, contribution guide, security policy, changelog, example config and Caddy example reviewed. Quick start, defaults, security boundaries, recovery/reconciliation, Node 22.13+ support, deployment requirements, verified MCP subset and known limitations match the candidate artifact.
 - [ ] **Release hygiene:** clean working tree, reproducible build, changelog entry, version `1.0.0`, signed/tagged commit where available, and GitHub release artifact/checksums.
 
 ## Evidence record

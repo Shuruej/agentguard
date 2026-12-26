@@ -19,7 +19,6 @@ All notable AgentGuard changes are recorded here. This project is currently in r
 
 - Preserved path casing on upstream forwarding while keeping case-insensitive canonical policy matching.
 - Classified MCP retrieval/discovery methods as reads and added an exact-name `mcp.readOnlyTools` allowlist for side-effect-free `tools/call` operations; unlisted tools remain protected as writes.
-- Added explicit route-level `readOnly: true` for side-effect-free ordinary HTTP endpoints; MCP method and tool-call protection is unchanged.
 - Added explicit route-level `readOnly: true` for side-effect-free ordinary HTTP endpoints; MCP tool calls and other MCP mutations remain protected.
 - Added exact-origin webhook allowlisting, public-DNS validation with pinned addresses, redirect rejection and a 64 KiB response cap. The IPv6 benchmarking range is rejected as non-globally-reachable.
 - Added Server-Sent Events streaming regression coverage and a runnable Streamable HTTP MCP server example.
@@ -39,7 +38,7 @@ All notable AgentGuard changes are recorded here. This project is currently in r
 - Reduced legitimate bulk-write false positives by disabling semantic-loop detection on mutating routes by default; routes may opt in explicitly.
 - Added configuration, contribution and security documentation plus a cross-platform Node 22/24 GitHub Actions workflow.
 - Preserved exact request bytes in Node middleware when the host body parser provides `rawBody` through its `verify` hook; added an Express 5 integration example and regression.
-- Added regression, official MCP SDK, HTTPS, Caddy edge and soak verification.
+- Added regression and official MCP SDK verification; expanded SDK E2E coverage to resources and prompts, bounded soak probes, Caddy TLS edge checks and bounded recovery for macOS CI jobs that never acquire a runner.
 
 ## 1.0.0-rc.2
 

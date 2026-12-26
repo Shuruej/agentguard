@@ -185,6 +185,14 @@ AgentGuard v1.0 covers:
 - Request-level budgets, route limits, duplicate-write detection, loop detection
   and configured route validation.
 
+The verified MCP subset is Streamable HTTP with official SDK coverage for
+`tools/list`, `tools/call`, `resources/list`, `resources/read`, `prompts/list`
+and `prompts/get`. SSE response forwarding and Authorization, `Last-Event-ID`
+and `MCP-Protocol-Version` header forwarding have regression coverage. Full
+OAuth authorization flows, completion behavior, resumability and legacy SSE
+are not independently certified in this release candidate; JSON-RPC batch
+arrays are rejected. MCP over stdio remains outside the enforcement boundary.
+
 AgentGuard v1.0 does **not** directly intercept or control:
 
 - Shell commands, child processes, terminal access or local code execution.
