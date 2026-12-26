@@ -7,10 +7,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: agentguard-ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   test:
     name: Node ${{ matrix.node }} / ${{ matrix.os }}
