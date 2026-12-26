@@ -769,19 +769,28 @@ describe("deep QA regression fixes", () => {
     const principal = "verified_agent:" + (await import("node:crypto")).createHash("sha256").update(VERIFIED_KEY).digest("hex").slice(0,16);
     expect(store.getSpend(principal, new Date().toISOString().slice(0,10))).toBe(0.5);
   });
-  it("prunes audit events older than 30 days", () => {
-    const store = newStore(); const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
-    store.recordEvent({ ts: old, agentId: "qa", identity: "human", method: "GET", path: "/", routeKey: "GET:/", verdict: "allowed", reason: "allowed", spendUsd: 0 });
-    store.prune(Date.now() - 24 * 60 * 60 * 1000); expect(store.getEvents(10)).toHaveLength(0);
+  it("prunes audit events beyond 30 days while retaining events inside the window", () => {
+    const store = newStore();
+    const old = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    const recent = Date.now() - 29 * 24 * 60 * 60 * 1000;
+    store.recordEvent({ ts: old, agentId: "qa", identity: "human", method: "GET", path: "/old", routeKey: "GET:/old", verdict: "allowed", reason: "allowed", spendUsd: 0 });
+    store.recordEvent({ ts: recent, agentId: "qa", identity: "human", method: "GET", path: "/recent", routeKey: "GET:/recent", verdict: "allowed", reason: "allowed", spendUsd: 0 });
+    store.prune(Date.now() - 24 * 60 * 60 * 1000);
+    expect(store.getEvents(10).map(event => event.path)).toEqual(["/recent"]);
   });
-  it("retains daily spend for unresolved writes but prunes old settled spend rows", () => {
-    const store = newStore(); const oldDay = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    store.addSpend("settled-old-agent", oldDay, 0.2);
-    const pending = store.reserveRequest({ principalId: "pending-old-agent", day: oldDay, amountUsd: 0.3, routeKey: "POST:/old", payloadHash: "old-pending", writeSinceTs: 0, ts: Date.now() - 100 * 24 * 60 * 60 * 1000 });
+  it("retains unresolved spend and prunes only settled spend beyond 90 days", () => {
+    const store = newStore();
+    const day91 = new Date(Date.now() - 91 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const day89 = new Date(Date.now() - 89 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    const day100 = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    store.addSpend("settled-old-agent", day91, 0.2);
+    store.addSpend("settled-recent-agent", day89, 0.4);
+    const pending = store.reserveRequest({ principalId: "pending-old-agent", day: day100, amountUsd: 0.3, routeKey: "POST:/old", payloadHash: "old-pending", writeSinceTs: 0, ts: Date.now() - 100 * 24 * 60 * 60 * 1000 });
     expect(pending.ok).toBe(true);
     store.prune(Date.now() - 24 * 60 * 60 * 1000);
-    expect(store.getSpend("settled-old-agent", oldDay)).toBe(0);
-    expect(store.getSpend("pending-old-agent", oldDay)).toBe(0.3);
+    expect(store.getSpend("settled-old-agent", day91)).toBe(0);
+    expect(store.getSpend("settled-recent-agent", day89)).toBe(0.4);
+    expect(store.getSpend("pending-old-agent", day100)).toBe(0.3);
     expect(store.getUnresolvedWrites(10)).toHaveLength(1);
   });
 });
