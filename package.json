@@ -48,7 +48,8 @@
     "test:mcp": "npm run build && node tests/real-mcp-sdk.e2e.mjs",
     "test:soak": "npm run build && node --expose-gc tests/soak.mjs",
     "test:edge": "npm run build && node tests/edge-smoke.mjs",
-    "test:https-upstream": "npm run build && node tests/https-upstream-smoke.mjs"
+    "test:https-upstream": "npm run build && node tests/https-upstream-smoke.mjs",
+    "test:toxiproxy": "npm run build && node tests/toxiproxy-faults.mjs"
   },
   "engines": {
     "node": ">=22.13.0"

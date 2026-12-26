@@ -15,21 +15,41 @@ npm run test:mcp
 
 The test suite includes route-policy, write-reservation, webhook, path-normalization, SQLite migration/contention, request-body limits, shutdown and false-positive regressions. Property-based invariants use fast-check to generate varied path and JSON inputs; a failing run reports a reproducible seed and counterexample that should be preserved as a regression test when it exposes a defect.
 
-Optional integration checks (PowerShell):
+## Optional integration checks
+
+HTTPS upstream verification:
 
 ```powershell
 $env:AGENTGUARD_HTTPS_UPSTREAM_URL = "https://example.com/"
 npm run test:https-upstream
+```
 
+Concurrent soak:
+
+```powershell
 $env:AGENTGUARD_SOAK_MS = "60000"
 $env:AGENTGUARD_SOAK_CONCURRENCY = "8"
 npm run test:soak
+```
 
+Network fault injection requires a separately running Toxiproxy instance. The test creates and removes its own ephemeral proxy and exercises bidirectional latency, a blackholed upstream response, a TCP reset after a write reaches the upstream, duplicate blocking for uncertain writes, and safe retry after a connection is proven not to have forwarded the request:
+
+```powershell
+$env:AGENTGUARD_TOXIPROXY_URL = "http://127.0.0.1:8474"
+$env:TOXIPROXY_AUTH_TOKEN = "<your-local-test-token>"
+npm run test:toxiproxy
+```
+
+The Toxiproxy HTTP API can create proxies to arbitrary upstreams. Keep its API bound to loopback or an isolated test network and require token authentication; never expose an unauthenticated Toxiproxy API to an untrusted network. The integration is intentionally separate from the default test suite and runs in a dedicated authenticated GitHub Actions job.
+
+Edge verification requires a real HTTPS edge that negotiates HTTP/2 and HTTP/1.1 and blocks the AgentGuard inspection path:
+
+```powershell
 $env:AGENTGUARD_EDGE_URL = "https://your-public-edge.example"
 npm run test:edge
 ```
 
-On macOS/Linux, prefix each command with the equivalent `AGENTGUARD_...=value` environment assignments. The soak command also performs a 60-second idle/GC drain after the traffic phase. The edge test requires a real HTTPS edge that negotiates HTTP/2 and HTTP/1.1 and blocks the AgentGuard inspection path.
+On macOS/Linux, use the equivalent environment-variable assignment syntax. The soak command also performs a 60-second idle/GC drain after the traffic phase.
 
 ## Pull requests
 
