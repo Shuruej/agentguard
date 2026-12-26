@@ -3,7 +3,7 @@
 Last updated: 2026-12-26
 Candidate branch: `hardening/rc3-high-fix`
 Source code commit: `fe0b1ebc82f30777979acd2b02df71650e5e3f0f`
-Exact candidate commit (including cross-platform regression-test follow-up): `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd`
+Exact candidate commit (including deterministic cross-platform regression tests): `bb1042546267c831505f92ea175205cbe58182d7`
 
 This file records evidence for the current release candidate. It is not a production-readiness certification. Every result is tied to the tested environment and workload described below.
 
@@ -12,7 +12,7 @@ This file records evidence for the current release candidate. It is not a produc
 | Gate | Evidence | Result |
 |---|---|---|
 | TypeScript build | `npm run build` on Windows, Node.js 24.15.0 | Pass |
-| Unit/integration suite | `npm test`, 10 test files, 136 tests on Windows, Node.js 24.15.0 | Pass |
+| Unit/integration suite | `npm test`, 10 test files, 136 tests on Windows, Node.js 24.15.0, rerun after deterministic aggregate-buffer test adjustment on exact candidate `bb10425` | Pass |
 | Official MCP SDK E2E | `npm run test:mcp`, official client/server SDK over Streamable HTTP: tools list/call, resources list/read and prompts list/get | Pass |
 | Dependency security | `npm audit` and `npm audit --omit=dev` | 0 vulnerabilities reported |
 | Network fault injection | Authenticated Toxiproxy job in run `51978101464` on candidate tree `14aedde` | Pass |
@@ -21,8 +21,8 @@ This file records evidence for the current release candidate. It is not a produc
 | Short CI soak | Run `51978101464` attempt 2, Ubuntu 26.04 / Node 24: 36,569 requests, 0 failures, 8 workers, 90.010 seconds incl. 60-second idle/GC drain, RSS growth 19 MiB / 128 MiB limit, request p95 9.12 ms, health p95 16.3 ms. First attempt transiently measured 142 MiB and failed the 128 MiB gate; immediate same-commit rerun passed at 19 MiB. Both attempts retained in evidence. | Pass on rerun; transient first-attempt RSS spike documented |
 | Local extended soak | Windows, exact source candidate `fe0b1eb`: 199,956 requests, 8 workers, 660.041 seconds incl. 60-second idle/GC drain, 0 failures, RSS growth 109 MiB / 128 MiB limit | Pass |
 | Package integrity | Packed current candidate (23 files, 52.3 kB), installed tarball into a clean temporary npm project, imported `agentguard`, `/proxy`, `/store`, `/config`, opened/closed an in-memory SQLite store and ran CLI `--help` | Pass (npm emitted an allowScripts warning for `better-sqlite3`; runtime native-store smoke passed) |
-| Cross-platform CI | Run `51978101464`, attempt 2, on branch head `14aedde2fcbc4249bc09d855d6796d329c07b659` (including exact candidate code/test commit `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd`): all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs passed. Toxiproxy, Caddy TLS edge, k6 and short soak also passed. The prior run `51976138739` exposed a macOS timing threshold issue; test workload/tolerance was corrected without changing product source. | Pass, 6/6 matrix + supporting jobs |
-| CodeQL | JavaScript/TypeScript and GitHub Actions analysis, run `51978101457` on exact candidate tree `14aedde2fcbc4249bc09d855d6796d329c07b659` | Pass |
+| Cross-platform CI | Previous candidate tree `14aedde2fcbc4249bc09d855d6796d329c07b659` passed all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs in run `51978101464`, with Toxiproxy, Caddy TLS, k6 and short soak also passing. A later docs-only run `51979186036` exposed a timing race in the aggregate-buffer regression on Node 22 macOS. The deterministic test-only follow-up is exact candidate `bb1042546267c831505f92ea175205cbe58182d7`; local targeted test passes, full matrix rerun pending. | Prior candidate pass; current candidate pending |
+| CodeQL | Previous candidate tree `14aedde2fcbc4249bc09d855d6796d329c07b659` passed analysis in run `51978101457`; fresh CodeQL analysis on exact candidate `bb1042546267c831505f92ea175205cbe58182d7` is pending. | Previous candidate pass; current candidate pending |
 
 ## Load and soak measurements
 

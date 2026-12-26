@@ -2,15 +2,15 @@
 
 This checklist is the release contract for v1. Scope is frozen: do not add product features while these gates are open. A failed gate requires a focused fix and regression evidence; it does not authorize unrelated feature work.
 
-Current candidate: `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd` on `hardening/rc3-high-fix`.
+Current candidate: `bb1042546267c831505f92ea175205cbe58182d7` on `hardening/rc3-high-fix`.
 
 ## Release-blocking gates
 
-- [x] **Cross-platform CI:** run `51978101464` attempt 2 on candidate tree `14aedde` passed all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs, plus Toxiproxy, Caddy TLS, k6 and short soak. The first soak attempt exceeded the RSS limit once; same-commit rerun passed at 19 MiB growth. Apple Silicon macOS remains outside the matrix.
-- [x] **Static analysis:** CodeQL passed on exact candidate tree `14aedde` in run `51978101457`.
-- [x] **Security alert review:** repository code-scanning alerts were queried after current CodeQL run `51978101457` on 2026-12-26; zero open alerts returned. Re-check immediately before stable publication.
+- [ ] **Cross-platform CI:** previous candidate tree `14aedde` passed all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs in run `51978101464`. The latest docs-only run `51979186036` exposed a timing race in the aggregate-buffer test on Node 22 macOS; deterministic test-only follow-up `bb10425` now waits for the buffer workload to arrive. Full matrix rerun on exact candidate `bb1042546267c831505f92ea175205cbe58182d7` is pending. Apple Silicon macOS remains outside the matrix.
+- [ ] **Static analysis:** CodeQL passed on previous candidate tree `14aedde` in run `51978101457`; fresh analysis on exact candidate `bb10425` is pending.
+- [x] **Security alert review:** repository code-scanning alerts were queried after CodeQL run `51978101457` on 2026-12-26; zero open alerts returned. Re-query after the new candidate CodeQL run and immediately before stable publication.
 - [x] **Dependencies:** `npm audit` and `npm audit --omit=dev` both reported zero known vulnerabilities on current candidate `fe0b1eb`; re-run immediately before stable publication.
-- [x] **Functional suite:** `npm run build`, `npm test` (136 tests across 10 files) and official MCP SDK integration pass on Windows, Node.js 24.15.0.
+- [x] **Functional suite:** `npm run build`, `npm test` (136 tests across 10 files, rerun after the aggregate-buffer test adjustment on exact candidate `bb10425`) and official MCP SDK integration pass on Windows, Node.js 24.15.0.
 - [x] **Network resilience:** authenticated Toxiproxy integration passed in current-candidate run `51978101464`; coverage includes latency, upstream timeout, reset-after-write, uncertain duplicate blocking and safe retry after proven-not-forwarded connection failure.
 - [x] **Load regression:** k6 read/write profile passed in run `51978101464` on current candidate, at 15 max VUs; these are regression thresholds, not customer-facing capacity guarantees.
 - [x] **Longer soak:** exact source candidate `fe0b1eb` completed a 10-minute concurrent soak plus 60-second idle/GC drain: 199,956 requests, zero failures, health p95 21 ms and RSS growth 109 MiB against the 128 MiB limit on the Windows test machine.
@@ -20,7 +20,7 @@ Current candidate: `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd` on `hardening/rc3-
 - [x] **TLS edge integration:** Caddy TLS fixture passed in run `51978101464` on current candidate, including HTTP/2 and HTTP/1.1 ALPN negotiation and inspection-path isolation.
 - [ ] **Deployment-specific bypass controls:** before each deployment, verify that agents cannot reach upstream APIs directly around AgentGuard. This requires operator network-egress controls; AgentGuard cannot enforce traffic outside its proxy/middleware boundary.
 - [x] **Package smoke test:** 23-file, 52.3 kB tarball installed into a clean temporary npm project; all documented exports imported, in-memory SQLite opened/closed and CLI help ran. npm emitted an allowScripts warning for `better-sqlite3`, but the packaged native store passed runtime smoke.
-- [ ] **Independent review:** provide a fresh independent reviewer the exact current candidate `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd`. The prior Claude review of `b7aed84` returned FAIL from static analysis; all reported issues have focused fixes and local regression tests, but a fresh independent re-review is mandatory.
+- [ ] **Independent review:** provide a fresh independent reviewer the exact current candidate `bb1042546267c831505f92ea175205cbe58182d7`. The prior Claude review of `b7aed84` returned FAIL from static analysis; all reported issues have focused fixes and local regression tests, but a fresh independent re-review is mandatory.
 - [x] **Documentation:** README, configuration reference, contribution guide, security policy, changelog, example config, Caddy example, Claude security-review brief and Gemini external-developer acceptance brief updated. Quick start, defaults, security boundaries, recovery/reconciliation, Node 22.13+ support, deployment requirements, verified MCP subset and known limitations match the current candidate.
 
 ## Evidence record
