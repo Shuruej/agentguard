@@ -36,8 +36,29 @@ describe("RC3 remaining review findings",()=>{
     const validReplacement = Buffer.from("{\"value\":\"�\"}");
     const invalid = parseBody(invalidUtf8, "application/json", false);
     const replacement = parseBody(validReplacement, "application/json", false);
-    expect(invalid.isJson).toBe(false);
+    expect(invalid.isJson).toBe(true);
     expect(hashPayload(invalid)).not.toBe(hashPayload(replacement));
+    expect(parseBody(invalidUtf8, "application/json").isJson).toBe(false);
+  });
+  it("canonicalizes escaped strings but fast-paths unescaped strings without changing fingerprints", () => {
+    const plain = parseBody(Buffer.from('{"value":"hello / world"}'), "application/json", false);
+    const escaped = parseBody(Buffer.from('{"value":"hello \\/ world"}'), "application/json", false);
+    expect(hashPayload(plain)).toBe(hashPayload(escaped));
+    const unicode = parseBody(Buffer.from('{"value":"東京"}'), "application/json", false);
+    const escapedUnicode = parseBody(Buffer.from('{"value":"\\u6771\\u4eac"}'), "application/json", false);
+    expect(hashPayload(unicode)).toBe(hashPayload(escapedUnicode));
+    const malformed = parseBody(Buffer.from('{"value":"a\nb"}'), "application/json", false);
+    const valid = parseBody(Buffer.from('{"value":"a b"}'), "application/json", false);
+    expect(hashPayload(malformed)).not.toBe(hashPayload(valid));
+  });
+  it("hashes canonical JSON from raw bytes without changing BOM, whitespace or key-order equivalence", () => {
+    const plain = parseBody(Buffer.from("{\"a\":\"x\",\"b\":\"y\"}"), "application/json", false);
+    const bom = parseBody(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("{\"a\":\"x\",\"b\":\"y\"}")]), "application/json", false);
+    const reordered = parseBody(Buffer.from("{\"b\":\"y\",\"a\":\"x\"}"), "application/json", false);
+    const spaced = parseBody(Buffer.from("{ \"a\" : \"x\", \"b\": \"y\" }"), "application/json", false);
+    expect(hashPayload(plain)).toBe(hashPayload(bom));
+    expect(hashPayload(plain)).toBe(hashPayload(reordered));
+    expect(hashPayload(plain)).toBe(hashPayload(spaced));
   });
   it("preserves large JSON integer precision in write fingerprints",()=>{
     const a=parseBody(Buffer.from('{"amount":9007199254740992}'),"application/json");

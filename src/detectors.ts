@@ -172,8 +172,9 @@ export function parseBody(buf: Buffer | null, contentType?: string, parseJson = 
   const looksJson = ct.includes("json") || firstNonWhitespace === 0x7b || firstNonWhitespace === 0x5b;
   if (looksJson) {
     if (!parseJson) {
-      try { new TextDecoder("utf-8", { fatal: true }).decode(buf); return { raw: buf, json: null, isJson: true }; }
-      catch { return { raw: buf, json: null, isJson: false }; }
+      // Ordinary HTTP writes only need a JSON candidate flag here. hashPayload performs
+      // one strict decode before canonicalization and falls back to raw bytes on invalid UTF-8.
+      return { raw: buf, json: null, isJson: true };
     }
     try {
       // Buffer.toString("utf8") silently replaces malformed byte sequences with U+FFFD.
@@ -241,7 +242,7 @@ export function tokenizePayload(body: ParsedBody, query?: string): string[] {
       try {
         const parsed = body.json as Record<string, unknown> | null;
         const isToolCall = Boolean(parsed && !Array.isArray(parsed) && parsed.jsonrpc === "2.0" && parsed.method === "tools/call");
-        addFrom(canonicalJsonLossless(rawText, isToolCall));
+        addFrom(canonicalJsonLossless(rawText, isToolCall) ?? rawText);
       } catch { addFrom(rawText); }
     } else addFrom(rawText);
   }
@@ -279,38 +280,74 @@ function normalizeNumberToken(token: string): string {
   return sign + digits + "e" + exponent.toString();
 }
 
-function canonicalJsonLossless(source: string, omitTopLevelId = false): string {
+const JSON_CONTROL_CHAR_RE = /[\u0000-\u001f]/;
+
+function canonicalJsonLossless(source: string, omitTopLevelId = false): string | null {
   let i = 0;
+  let isCanonical = true;
   const ws = (): void => {
+    const start = i;
     while (i < source.length) {
       const c = source.charCodeAt(i);
       if (c !== 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d) break;
       i++;
     }
+    if (i !== start) isCanonical = false;
   };
   const numberPattern = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
-  const parseString = (): string => { const start = i++; while (i < source.length) { const c = source[i++]!; if (c === "\\") { i++; continue; } if (c === '"') return JSON.stringify(JSON.parse(source.slice(start, i))); } throw new Error("unterminated JSON string"); };
+  const parseString = (): string => {
+    const start = i++;
+    const quote = source.indexOf(String.fromCharCode(34), i);
+    const escape = source.indexOf(String.fromCharCode(92), i);
+    if (quote >= 0 && (escape < 0 || quote < escape)) {
+      const token = source.slice(start, quote + 1);
+      if (JSON_CONTROL_CHAR_RE.test(token)) throw new Error("invalid control character in JSON string");
+      i = quote + 1;
+      return token;
+    }
+    // Escaped strings need full JSON decoding so equivalent escape spellings normalize.
+    let hasEscape = false;
+    while (i < source.length) {
+      const code = source.charCodeAt(i);
+      const c = source[i++]!;
+      if (c === String.fromCharCode(92)) { hasEscape = true; i++; continue; }
+      if (code < 0x20) throw new Error("invalid control character in JSON string");
+      if (c === String.fromCharCode(34)) {
+        const token = source.slice(start, i);
+        if (!hasEscape) return token;
+        const normalized = JSON.stringify(JSON.parse(token));
+        if (normalized !== token) isCanonical = false;
+        return normalized;
+      }
+    }
+    throw new Error("unterminated JSON string");
+  };
   const parseValue = (omitId = false): string => {
     ws(); const c = source[i]; if (c === '"') return parseString();
     if (c === "[") { i++; ws(); const items:string[]=[]; if(source[i]==="]"){i++;return "[]";} while(true){items.push(parseValue());ws();if(source[i]==="]"){i++;break;}if(source[i++]!==",")throw new Error("invalid JSON array");}return "["+items.join(",")+"]"; }
-    if (c === "{") { i++;ws();const entries:Array<[string,string]>=[];if(source[i]==="}"){i++;return "{}";}while(true){ws();if(source[i]!== '"')throw new Error("invalid JSON key");const keyToken=parseString();const key=JSON.parse(keyToken) as string;ws();if(source[i++]!==":")throw new Error("missing colon");const v=parseValue();entries.push([key,v]);ws();if(source[i]==="}"){i++;break;}if(source[i++]!==",")throw new Error("invalid object");}const last=new Map<string,string>();for(const [k,v] of entries)last.set(k,v);const keys=[...last.keys()].filter(k=>!(omitId&&k==="id")).sort();return "{"+keys.map(k=>JSON.stringify(k)+":"+last.get(k)).join(",")+"}"; }
+    if (c === "{") { i++;ws();const entries:Array<[string,string]>=[];if(source[i]==="}"){i++;return "{}";}while(true){ws();if(source[i]!== '"')throw new Error("invalid JSON key");const keyToken=parseString();const key=JSON.parse(keyToken) as string;ws();if(source[i++]!==":")throw new Error("missing colon");const v=parseValue();entries.push([key,v]);ws();if(source[i]==="}"){i++;break;}if(source[i++]!==",")throw new Error("invalid object");}const last=new Map<string,string>();for(const [k,v] of entries)last.set(k,v);if(last.size!==entries.length)isCanonical=false;const keys=[...last.keys()].filter(k=>!(omitId&&k==="id")).sort();if(omitId&&last.has("id"))isCanonical=false;const originalKeys=[...last.keys()].filter(k=>!(omitId&&k==="id"));if(keys.some((k,index)=>k!==originalKeys[index]))isCanonical=false;return "{"+keys.map(k=>JSON.stringify(k)+":"+last.get(k)).join(",")+"}"; }
     numberPattern.lastIndex = i;
     const num = numberPattern.exec(source);
-    if (num && num.index === i) { i = numberPattern.lastIndex; return normalizeNumberToken(num[0]); }
+    if (num && num.index === i) { i = numberPattern.lastIndex; const normalized = normalizeNumberToken(num[0]); if (normalized !== num[0]) isCanonical = false; return normalized; }
     for (const literal of ["true", "false", "null"]) if (source.startsWith(literal, i)) { i += literal.length; return literal; }
     throw new Error("invalid JSON value");
   };
-  const result=parseValue(omitTopLevelId);ws();if(i!==source.length)throw new Error("trailing JSON data");return result;
+  const result=parseValue(omitTopLevelId);ws();if(i!==source.length)throw new Error("trailing JSON data");return isCanonical ? null : result;
 }
 
 export function hashPayload(body: ParsedBody): string {
   const h = createHash("sha256");
   if (body.isJson && body.raw) {
     try {
-      const text = body.raw.toString("utf8").replace(/^\uFEFF/, "");
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(body.raw);
+      const hasBom = body.raw.length >= 3 && body.raw[0] === 0xef && body.raw[1] === 0xbb && body.raw[2] === 0xbf;
+      // TextDecoder strips a leading UTF-8 BOM by default; keep the decoded text as-is.
+      const text = decoded;
       const parsed = body.json as Record<string, unknown> | null;
       const isToolCall = Boolean(parsed && !Array.isArray(parsed) && parsed.jsonrpc === "2.0" && parsed.method === "tools/call");
-      h.update(canonicalJsonLossless(text, isToolCall));
+      const canonical = canonicalJsonLossless(text, isToolCall);
+      if (canonical === null && !hasBom) h.update(body.raw);
+      else h.update(canonical ?? text);
     } catch { h.update(body.raw); }
   } else if (body.raw) h.update(body.raw);
   return h.digest("hex");

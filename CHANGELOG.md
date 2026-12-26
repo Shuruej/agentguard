@@ -6,6 +6,7 @@ All notable AgentGuard changes are recorded here. This project is currently in r
 - Improved doctor guidance for deny-by-default configurations with no routes, and documented fixed 30-day audit-event and 90-day settled-spend retention.
 - Made semantic-loop detection opt-in by default to avoid blocking ordinary polling/pagination; MCP classification now matches only configured paths, and the default upstream timeout is 120 seconds.
 - Reduced large-request CPU overhead by skipping unnecessary JSON object materialization and semantic tokenization, and using a linear-time scanner for lossless JSON number canonicalization while preserving strict UTF-8 handling. Tightened config validation for wildcard origins/tool names, wildcard read-only routes and target URL credentials.
+- Further reduced large JSON write-fingerprint CPU by eliminating duplicate UTF-8 decoding, fast-pathing unescaped strings and hashing already-canonical JSON directly from the original bytes; canonical key order, BOM handling, escaped-string normalization, malformed UTF-8 fallback and MCP request-ID semantics remain regression-tested.
 - Release a write reservation after a fresh upstream connection is explicitly refused (`ECONNREFUSED`), and return a `not_forwarded` signal so clients can safely retry; ambiguous upstream failures remain uncertain.
 - Added optional strict verified-key enforcement to prevent client-controlled identities from creating arbitrary per-principal buckets; missing or unknown keys receive HTTP 401, including in observe mode.
 
