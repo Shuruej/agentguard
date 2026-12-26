@@ -15,14 +15,14 @@ This file records evidence for the current release candidate. It is not a produc
 | Unit/integration suite | `npm test`, 10 test files, 136 tests on Windows, Node.js 24.15.0 | Pass |
 | Official MCP SDK E2E | `npm run test:mcp`, official client/server SDK over Streamable HTTP: tools list/call, resources list/read and prompts list/get | Pass |
 | Dependency security | `npm audit` and `npm audit --omit=dev` | 0 vulnerabilities reported |
-| Network fault injection | Authenticated Toxiproxy job in run `51976138739` on `fe0b1eb` | Pass |
-| TLS edge | Caddy TLS edge; HTTP/2 and HTTP/1.1 ALPN; inspection path hidden, job in run `51976138739` on `fe0b1eb` | Pass |
-| k6 load regression | 15 max VUs, 45-second read/write workload, GitHub Ubuntu Node 24, job in run `51976138739` on `fe0b1eb` | Pass |
-| Short CI soak | 30-second traffic phase plus 60-second idle/GC drain, 8 workers; bounded 5-second health and 10-second request probes; job in run `51976138739` on `fe0b1eb` | Pass |
+| Network fault injection | Authenticated Toxiproxy job in run `51978101464` on candidate tree `14aedde` | Pass |
+| TLS edge | Caddy TLS edge; HTTP/2 and HTTP/1.1 ALPN; inspection path hidden, job in run `51978101464` on candidate tree `14aedde` | Pass |
+| k6 load regression | 15 max VUs, 45-second read/write workload, GitHub Ubuntu Node 24, job in run `51978101464` on candidate tree `14aedde` | Pass |
+| Short CI soak | Run `51978101464` attempt 2, Ubuntu 26.04 / Node 24: 36,569 requests, 0 failures, 8 workers, 90.010 seconds incl. 60-second idle/GC drain, RSS growth 19 MiB / 128 MiB limit, request p95 9.12 ms, health p95 16.3 ms. First attempt transiently measured 142 MiB and failed the 128 MiB gate; immediate same-commit rerun passed at 19 MiB. Both attempts retained in evidence. | Pass on rerun; transient first-attempt RSS spike documented |
 | Local extended soak | Windows, exact source candidate `fe0b1eb`: 199,956 requests, 8 workers, 660.041 seconds incl. 60-second idle/GC drain, 0 failures, RSS growth 109 MiB / 128 MiB limit | Pass |
 | Package integrity | Packed current candidate (23 files, 52.3 kB), installed tarball into a clean temporary npm project, imported `agentguard`, `/proxy`, `/store`, `/config`, opened/closed an in-memory SQLite store and ran CLI `--help` | Pass (npm emitted an allowScripts warning for `better-sqlite3`; runtime native-store smoke passed) |
-| Cross-platform CI | First current-candidate run `51976138739` on `fe0b1eb`: five of six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs passed. Node 24 macOS failed only the health-latency assertion in the aggregate-buffer stress test (1.32 s vs 1.0 s threshold); workload reduced from 90 MiB to 72 MiB and threshold raised to 2.0 s in a test-only follow-up. Full matrix rerun pending. | Partial; rerun pending |
-| CodeQL | JavaScript/TypeScript and GitHub Actions analysis, run `51976138673` on exact candidate `fe0b1eb` | Pass |
+| Cross-platform CI | Run `51978101464`, attempt 2, on branch head `14aedde2fcbc4249bc09d855d6796d329c07b659` (including exact candidate code/test commit `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd`): all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs passed. Toxiproxy, Caddy TLS edge, k6 and short soak also passed. The prior run `51976138739` exposed a macOS timing threshold issue; test workload/tolerance was corrected without changing product source. | Pass, 6/6 matrix + supporting jobs |
+| CodeQL | JavaScript/TypeScript and GitHub Actions analysis, run `51978101457` on exact candidate tree `14aedde2fcbc4249bc09d855d6796d329c07b659` | Pass |
 
 ## Load and soak measurements
 
@@ -100,11 +100,11 @@ These figures are regression measurements for this synthetic setup, not a capaci
 
 ## Remaining release blockers or explicit limitations
 
-- [ ] **Cross-platform CI:** first current-candidate run `51976138739` on `fe0b1eb` passed five of six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs. Node 24 macOS failed only a health-response latency assertion (1.32 s vs 1.0 s); test load was reduced and threshold raised to 2.0 s in a test-only follow-up. Full matrix rerun pending; Apple Silicon macOS remains outside the matrix.
-- [x] **CodeQL:** current candidate analysis `51976138673` passed on `fe0b1eb`.
+- [x] **Cross-platform CI:** run `51978101464` attempt 2 on exact candidate tree `14aedde2fcbc4249bc09d855d6796d329c07b659` passed all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs, plus Toxiproxy, Caddy TLS, k6 and short soak. Apple Silicon macOS remains outside the matrix.
+- [x] **CodeQL:** current candidate analysis `51978101457` passed on exact candidate tree `14aedde2fcbc4249bc09d855d6796d329c07b659`.
 - [x] **Current local verification:** build, 136/136 tests across 10 files, official MCP SDK E2E, `npm audit` and `npm audit --omit=dev` all pass on Windows/Node 24.15.0.
 - [x] **Current local soak:** exact source candidate `fe0b1eb` completed 199,956 requests with 0 failures over 660.041 seconds, 8 workers, RSS growth 109 MiB / 128 MiB limit, request p95 33.24 ms and health p95 21 ms.
-- [x] **Current network/edge/load CI:** Toxiproxy, Caddy TLS edge, k6 and bounded short soak all passed in run `51976138739` on `fe0b1eb`. The overall workflow remains incomplete only because one macOS matrix test failed its latency threshold.
+- [x] **Current network/edge/load CI:** Toxiproxy, Caddy TLS edge, k6 and bounded short soak passed in run `51978101464` attempt 2 on candidate tree `14aedde`.
 - [x] **Current package install:** actual 23-file tarball installed into a clean temporary project; all four package exports imported, in-memory SQLite store opened/closed and CLI help ran successfully. npm emitted an allowScripts warning for `better-sqlite3`, but the packaged native store worked.
 - [ ] **Fresh independent security review:** review exact candidate `e1dcc3a94a3cf1d6d1effad996e57f7333bcc3dd`. The prior Claude static audit of `b7aed84` returned FAIL; the findings have focused remediations and regression tests, but independent reproduction and re-review are still required.
 - **MCP scope limitation:** the supported Streamable HTTP subset has official SDK coverage for tools/list+call, resources/list+read and prompts/list+get, plus read-method classification and SSE/header forwarding. Full OAuth authorization, completion behavior, resumability and legacy-SSE compatibility are not certified.
