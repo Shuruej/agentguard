@@ -73,7 +73,7 @@ These figures are regression measurements for this synthetic setup, not a capaci
 - MCP read-method classification; official SDK E2E for Streamable HTTP tools/list+call, resources/list+read and prompts/list+get; OAuth bearer, `Last-Event-ID`, and protocol negotiation header forwarding.
 - IPv4 and IPv6 special-use address classification, mixed public/private DNS answer rejection, and use of a pinned DNS answer for the webhook socket.
 - Caddy edge smoke: HTTP/2 negotiated as `h2`, HTTP/1.1 negotiated as `http/1.1`, both forward ordinary health requests, and the public edge returns 404 for the inspection path.
-- Bounded CI runner recovery: default-branch workflow retries only macOS jobs cancelled with no runner ID/name and zero executed steps, capped at five run attempts; real test failures are not retried.
+- Bounded CI runner recovery: active default-branch workflow retries only macOS jobs from same-repository pushes that were cancelled with no runner ID/name and zero executed steps, capped at five run attempts; fork/PR runs and real test failures are not retried.
 
 ## Remaining release blockers or explicit limitations
 

@@ -6,7 +6,7 @@ This checklist is the release contract for v1. Scope is frozen: do not add produ
 
 - [x] **Cross-platform CI:** all six combinations passed on candidate commit `b7aed84`: Node 22.13 and Node 24 on Ubuntu, Windows and macOS 15 Intel. Apple Silicon macOS is not covered.
 - [x] **Static analysis:** CodeQL completed successfully on candidate commit `b7aed84` (run `51951105169`).
-- [ ] **Security alert review:** inspect repository code-scanning alerts and resolve or explicitly accept any critical/high findings.
+- [x] **Security alert review:** repository code-scanning alerts queried on 2026-12-26; no open alerts returned. Re-check immediately before stable publication.
 - [x] **Dependencies:** `npm audit` and `npm audit --omit=dev` reported zero known vulnerabilities in the candidate CI matrix; re-run immediately before stable publication.
 - [x] **Functional suite:** build, full Vitest suite (124 tests across 10 files) and official MCP SDK integration pass on candidate commit `b7aed84`.
 - [x] **Network resilience:** authenticated Toxiproxy integration passed on candidate commit `b7aed84`, covering latency, upstream timeout, reset-after-write, uncertain duplicate blocking and safe retry after proven-not-forwarded connection failure.
