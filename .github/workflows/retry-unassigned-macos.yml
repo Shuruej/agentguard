@@ -1,0 +1,47 @@
+name: Retry unassigned macOS runners
+
+on:
+  workflow_run:
+    workflows: ["AgentGuard CI"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry-unassigned-macos:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Retry only macOS jobs that never acquired a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          job_ids="$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            --jq '.jobs[]
+              | select(
+                  .conclusion == "cancelled"
+                  and (.runner_id == 0 or .runner_id == null)
+                  and (.runner_name == "" or .runner_name == null)
+                  and (.steps | length) == 0
+                  and ([.labels[]? | startswith("macos")] | any)
+                )
+              | .id')"
+
+          if [ -z "$job_ids" ]; then
+            echo "No unassigned macOS jobs to retry."
+            exit 0
+          fi
+
+          while IFS= read -r job_id; do
+            [ -n "$job_id" ] || continue
+            echo "Retrying unassigned macOS job $job_id"
+            gh api --method POST "repos/${GH_REPO}/actions/jobs/${job_id}/rerun"
+          done <<< "$job_ids"
