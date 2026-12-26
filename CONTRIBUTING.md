@@ -79,3 +79,15 @@ On macOS/Linux, use the equivalent environment-variable assignment syntax. The s
 Include the operating system, Node.js version, minimal redacted configuration, route/method, reproduction steps, expected result, actual result and relevant decision reason. For false positives, include the legitimate workflow being blocked and explain why its repeated or similar requests are expected.
 
 For suspected security vulnerabilities, follow [SECURITY.md](SECURITY.md) and do not publish exploit details in a public issue.
+
+## Verification evidence
+
+For a reproducible local evidence bundle on Windows PowerShell, run:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/capture-verification.ps1
+```
+
+The script captures the exact commit, branch, working-tree state, OS/architecture, tool versions, build, full test suite, both dependency audits, exit codes, raw command logs and a JSON manifest under `evidence/runs/`. Use `-SkipTests` or `-SkipAudit` only when necessary; skipped gates are explicitly recorded as `NOT RUN`. Review the generated files before sharing them. Run integration, network, deployment, soak and independent-review gates separately and record them using the template in `evidence/templates/verification-record.md`.
+
+Read [`evidence/README.md`](evidence/README.md) for evidence integrity, redaction and retention rules. Never commit secrets or unredacted operational data. CI run URLs and immutable workflow artifacts should be preserved for cross-platform and hosted checks.

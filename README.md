@@ -21,7 +21,7 @@ Start in `observe` mode, add your real routes and verified keys, then review `wo
 
 > **Current branch:** `hardening/rc3-high-fix` (unreleased) | **Latest tag:** `v1.0.0-rc.2` | **License:** MIT | **Status:** seeking independent developer testing
 
-This is an early release candidate, not a security-certified product. The unreleased RC3 hardening pass addresses review findings across identity binding, Unicode and lossless request fingerprints, fail-closed route defaults, webhook request representation, strict configuration validation, path normalization, inspection access and request-body resource limits. It also adds soak and transport smoke tests. Independent security review is still needed. See [Changelog](CHANGELOG.md) for release-candidate changes. Release acceptance gates are tracked in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md).
+This is an early release candidate, not a security-certified product. The unreleased RC3 hardening pass addresses review findings across identity binding, Unicode and lossless request fingerprints, fail-closed route defaults, webhook request representation, strict configuration validation, path normalization, inspection access and request-body resource limits. It also adds soak and transport smoke tests. Independent security review is still needed. See [Changelog](CHANGELOG.md) for release-candidate changes. Release acceptance gates are tracked in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). Verification methodology and evidence retention rules are documented in [evidence/README.md](evidence/README.md), with the current release measurements in [RELEASE_EVIDENCE.md](RELEASE_EVIDENCE.md).
 
 Drop AgentGuard in front of **any backend/API or HTTP MCP server**:
 

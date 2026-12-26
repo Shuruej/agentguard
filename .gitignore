@@ -38,3 +38,6 @@ coverage/
 # Editor and OS files
 .vscode/
 .idea/
+# Evidence capture output is generated per run and should be reviewed before committing.
+evidence/runs/*
+!evidence/runs/.gitkeep
