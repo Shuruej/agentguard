@@ -10,6 +10,7 @@ Run `agentguard init` to create a safe starter file. It uses:
 - `defaultPolicy: "deny"`: unmatched routes are treated as policy violations. In observe mode they are reported rather than blocked; in enforce mode they are blocked.
 - `routes: []`: no fictional demo endpoints or placeholder webhook URLs are installed. Add rules for the application's real routes.
 - `verifiedKeys: []`: no fake API key is presented as a real credential. Add the API keys used by the protected application.
+- `requireVerifiedKeys: false`: backward-compatible permissive default. Set to `true` to require a configured key on every request; missing or unknown keys receive HTTP 401 even in observe mode.
 - `listenHost: "127.0.0.1"`: local-only listener by default.
 - `listenPort: 8080` and `targetUrl: "http://127.0.0.1:3000"` as editable connection examples.
 - `dailyBudgetUsd: 5`, `windowSec: 60`, `maxSimilarCalls: 3`, `similarityThreshold: 0.8`, and `writeDedupWindowSec: 60` as starter control thresholds.
@@ -32,6 +33,7 @@ All supported settings are edited in `agentguard.config.json`. Unknown keys and 
 | `targetUrl` | required | HTTP/HTTPS upstream origin. |
 | `defaultPolicy` | `allow` for backward compatibility | `deny` blocks unmatched routes in enforce mode. New generated configs choose `deny`. |
 | `verifiedKeys` | `[]` | API keys recognized as verified agent credentials. Supply real secrets privately. |
+| `requireVerifiedKeys` | `false` | When `true`, every request must present a key from `verifiedKeys`; missing and unknown keys are hard-rejected with HTTP 401 before policy evaluation, including in observe mode. This is an authentication boundary, not an observe-only policy signal. Requires at least one configured key. |
 | `agentIdHeader` | `x-agent-id` | Header used to associate requests with an agent identity. Credential and reserved transport headers are rejected. |
 | `listenHost` | `127.0.0.1` | Listener interface. Non-loopback listeners require an inspection token of at least 32 characters. |
 | `listenPort` | `8080` | Local proxy port. |
@@ -92,6 +94,7 @@ This flag is only applied to non-MCP routes.
   "targetUrl": "http://127.0.0.1:3000",
   "defaultPolicy": "deny",
   "verifiedKeys": ["replace-with-a-real-key"],
+  "requireVerifiedKeys": true,
   "webhookAllowedOrigins": ["https://validator.example.com"],
   "dailyBudgetUsd": 10,
   "windowSec": 60,

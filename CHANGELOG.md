@@ -3,6 +3,8 @@
 All notable AgentGuard changes are recorded here. This project is currently in release-candidate development; no stable `1.0.0` release has been published.
 
 ## 1.0.0-rc.3 - unreleased
+- Added optional strict verified-key enforcement to prevent client-controlled identities from creating arbitrary per-principal buckets; missing or unknown keys receive HTTP 401, including in observe mode.
+
 - Preserve original encoded request paths upstream while canonical policy matching accounts for encoded slashes, servlet matrix parameters and trailing dot/space variants.
 - Exempt exact allowlisted read-only MCP tool calls from semantic-loop detection while retaining route rate limits, budgets and validation.
 

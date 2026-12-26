@@ -32,6 +32,8 @@ export interface AgentGuardConfig {
   listenPort?: number;
   listenHost?: string;
   verifiedKeys?: string[];
+  /** Require a configured API key before assigning a trusted principal. */
+  requireVerifiedKeys?: boolean;
   agentIdHeader?: string;
   dailyBudgetUsd?: number;
   windowSec?: number;
@@ -56,6 +58,7 @@ export function defaultConfig(): AgentGuardConfig {
     listenPort: 8080,
     listenHost: "127.0.0.1",
     verifiedKeys: [],
+    requireVerifiedKeys: false,
     agentIdHeader: "x-agent-id",
     dailyBudgetUsd: 5,
     windowSec: 60,
@@ -86,7 +89,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
   if (!isRecord(raw)) throw new Error("config must be a JSON object");
   const r = raw;
   const errors: string[] = [];
-  rejectUnknownKeys(r, ["mode","targetUrl","defaultPolicy","listenPort","listenHost","verifiedKeys","agentIdHeader","dailyBudgetUsd","windowSec","maxSimilarCalls","similarityThreshold","writeDedupWindowSec","routes","mcp","webhookAllowedOrigins","inspectionToken","dbPath","upstreamTimeoutMs","requestBodyIdleTimeoutMs","requestBodyTimeoutMs"], "", errors);
+  rejectUnknownKeys(r, ["mode","targetUrl","defaultPolicy","listenPort","listenHost","verifiedKeys","requireVerifiedKeys","agentIdHeader","dailyBudgetUsd","windowSec","maxSimilarCalls","similarityThreshold","writeDedupWindowSec","routes","mcp","webhookAllowedOrigins","inspectionToken","dbPath","upstreamTimeoutMs","requestBodyIdleTimeoutMs","requestBodyTimeoutMs"], "", errors);
 
   const mode = r.mode;
   if (r.defaultPolicy !== undefined && r.defaultPolicy !== "allow" && r.defaultPolicy !== "deny") errors.push('defaultPolicy must be "allow" or "deny"');
@@ -162,11 +165,13 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     }
   }
 
+  if (r.requireVerifiedKeys !== undefined && typeof r.requireVerifiedKeys !== "boolean") errors.push("requireVerifiedKeys must be a boolean");
   if (r.verifiedKeys !== undefined) {
     if (!Array.isArray(r.verifiedKeys) || r.verifiedKeys.some((k) => typeof k !== "string" || k.trim().length === 0)) {
       errors.push("verifiedKeys must be an array of non-empty strings");
     } else if (new Set(r.verifiedKeys).size !== r.verifiedKeys.length) errors.push("verifiedKeys must not contain duplicates");
   }
+  if (r.requireVerifiedKeys === true && (!Array.isArray(r.verifiedKeys) || r.verifiedKeys.length === 0)) errors.push("requireVerifiedKeys=true requires at least one configured verifiedKeys entry");
 
   const routes: RouteConfig[] = [];
   if (r.routes !== undefined) {
@@ -300,6 +305,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     listenPort: typeof r.listenPort === "number" ? r.listenPort : 8080,
     listenHost: typeof r.listenHost === "string" ? r.listenHost : "127.0.0.1",
     verifiedKeys: Array.isArray(r.verifiedKeys) ? (r.verifiedKeys as string[]) : [],
+    requireVerifiedKeys: r.requireVerifiedKeys === true,
     agentIdHeader: typeof r.agentIdHeader === "string" ? r.agentIdHeader : "x-agent-id",
     dailyBudgetUsd: typeof r.dailyBudgetUsd === "number" ? r.dailyBudgetUsd : undefined,
     windowSec: typeof r.windowSec === "number" ? r.windowSec : 60,

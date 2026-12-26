@@ -97,6 +97,29 @@ describe("identity tagging", () => {
   });
 });
 
+describe("verified identity enforcement", () => {
+  it("rejects missing and attacker-controlled credentials before they create principals", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ mode: "observe", requireVerifiedKeys: true, routes: [{ path: "/api/write", method: "POST" }] });
+    const attempts = [
+      makeReq("POST", "/api/write", { headers: { "x-api-key": "attacker-a", "user-agent": "agent-a" }, body: { action: "run" } }),
+      makeReq("POST", "/api/write", { headers: { "x-api-key": "attacker-b", "user-agent": "agent-b" }, body: { action: "run" } }),
+      makeReq("POST", "/api/write", { headers: { "user-agent": "my-agent/1.0" }, body: { action: "run" } }),
+      makeReq("POST", "/api/write", { body: { action: "run" } })
+    ];
+    for (const req of attempts) {
+      const decision = await evaluateRequest(req, cfg, store);
+      expect(decision.verdict).toBe("blocked");
+      expect(decision.reason).toBe("verified_identity_required");
+      expect(decision.status).toBe(401);
+    }
+    expect(store.getEvents(20).filter((event) => event.reason === "verified_identity_required")).toHaveLength(4);
+    const trusted = await evaluateRequest(makeReq("POST", "/api/write", { headers: { "x-api-key": VERIFIED_KEY }, body: { action: "run" } }), cfg, store);
+    expect(trusted.verdict).toBe("allowed");
+    expect(trusted.identity).toBe("verified_agent");
+  });
+});
+
 describe("x-agent-id spoofing protection", () => {
   it("ignores x-agent-id for unverified_agent callers", async () => {
     const store = newStore();

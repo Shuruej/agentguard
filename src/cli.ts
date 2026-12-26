@@ -171,9 +171,9 @@ async function runDoctor(configPath: string, jsonOutput: boolean): Promise<void>
     }
   }
 
-  add("operating-mode", config.mode === "observe" ? "warn" : "pass", config.mode === "observe" ? "Observe mode is non-disruptive: policy violations are recorded as would_block but are not enforced" : "Enforce mode is active: matching policy violations are blocked");
+  add("operating-mode", config.mode === "observe" ? "warn" : "pass", config.mode === "observe" ? "Ordinary policy violations are recorded as would_block; authentication and protocol hard errors may still block" : "Enforce mode is active: matching policy violations are blocked");
   add("route-coverage", (config.routes ?? []).length > 0 ? "pass" : "warn", (config.routes ?? []).length > 0 ? `${(config.routes ?? []).length} explicit route policies configured` : "No explicit routes configured; add the real API routes you intend to protect");
-  add("verified-keys", (config.verifiedKeys ?? []).length > 0 ? "pass" : "warn", (config.verifiedKeys ?? []).length > 0 ? `${(config.verifiedKeys ?? []).length} verified API key(s) configured` : "No verified API keys configured; agent identity will not be verified by configured keys");
+  add("verified-keys", (config.verifiedKeys ?? []).length === 0 ? "warn" : config.requireVerifiedKeys === true ? "pass" : "warn", (config.verifiedKeys ?? []).length === 0 ? "No verified API keys configured; agent identity will not be verified by configured keys" : config.requireVerifiedKeys === true ? `${(config.verifiedKeys ?? []).length} verified API key(s) configured; unknown or missing keys are rejected` : `${(config.verifiedKeys ?? []).length} verified API key(s) configured, but unverified callers are still accepted; set requireVerifiedKeys=true to reject them`);
   add("default-policy", config.defaultPolicy === "deny" ? "pass" : "warn",
     config.defaultPolicy === "deny" ? "Unmatched routes are denied" : "defaultPolicy=allow: unmatched routes pass without route-specific controls; set defaultPolicy=deny for fail-closed routing");
   add("inspection-access", config.inspectionToken ? "pass" : "warn", config.inspectionToken ? "Inspection endpoints require the configured token" : "Inspection endpoints are disabled until inspectionToken is configured");

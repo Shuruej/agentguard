@@ -238,8 +238,13 @@ describe("RC3 remaining review findings",()=>{
     expect(validation.verdict).toBe("blocked");expect(validation.reason).toBe("validation_rejected");
   });
 
+  it("requires a non-empty verifiedKeys list for strict identity enforcement",()=>{
+    expect(()=>validateConfig({...base(),requireVerifiedKeys:true,verifiedKeys:[]})).toThrow(/requires at least one configured verifiedKeys entry/);
+    expect(validateConfig({...base(),requireVerifiedKeys:true}).requireVerifiedKeys).toBe(true);
+    expect(()=>validateConfig({...base(),requireVerifiedKeys:"yes" as any})).toThrow(/requireVerifiedKeys must be a boolean/);
+  });
   it("denies unmatched routes in generated defaults while preserving library compatibility",()=>{
-    const cfg=validateConfig({...base(),defaultPolicy:"deny"});expect(cfg.defaultPolicy).toBe("deny");expect(defaultConfig().defaultPolicy).toBe("deny");expect(defaultConfig().inspectionToken).toHaveLength(64);expect(defaultConfig().inspectionToken).not.toBe(defaultConfig().inspectionToken);expect(defaultConfig().mode).toBe("observe");expect(defaultConfig().routes).toEqual([]);expect(defaultConfig().verifiedKeys).toEqual([]);
+    const cfg=validateConfig({...base(),defaultPolicy:"deny"});expect(cfg.defaultPolicy).toBe("deny");expect(defaultConfig().defaultPolicy).toBe("deny");expect(defaultConfig().inspectionToken).toHaveLength(64);expect(defaultConfig().inspectionToken).not.toBe(defaultConfig().inspectionToken);expect(defaultConfig().mode).toBe("observe");expect(defaultConfig().routes).toEqual([]);expect(defaultConfig().verifiedKeys).toEqual([]);expect(defaultConfig().requireVerifiedKeys).toBe(false);
     const compatible=validateConfig(base());expect(compatible.defaultPolicy).toBe("allow");
   });
   it("does not trust non-loopback peers for inspection endpoints",async()=>{

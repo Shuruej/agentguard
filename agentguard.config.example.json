@@ -4,6 +4,7 @@
   "listenPort": 8080,
   "listenHost": "127.0.0.1",
   "verifiedKeys": [],
+  "requireVerifiedKeys": false,
   "agentIdHeader": "x-agent-id",
   "dailyBudgetUsd": 5,
   "windowSec": 60,

@@ -76,6 +76,7 @@ const config = validateConfig({
   listenHost: "127.0.0.1",
   listenPort: 8080,
   verifiedKeys: [API_KEY],
+  requireVerifiedKeys: true,
   defaultPolicy: "deny",
   routes: [
     { path: "/mcp", method: "POST", maxPerWindow: 100, windowSec: 60 }

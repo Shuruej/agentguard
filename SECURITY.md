@@ -17,6 +17,10 @@ Include:
 
 Never include API keys, inspection tokens, webhook secrets, customer data or production credentials.
 
+## Identity and authentication
+
+`verifiedKeys` identifies configured API-key credentials. By default, unverified requests remain compatible with observe-mode and mixed human/agent deployments; their client-supplied API keys or user-agent strings are not trustworthy identities and can be rotated to create new per-principal buckets. For deployments that need principal-bound budgets and duplicate-write controls against untrusted callers, configure real secrets in `verifiedKeys` and set `requireVerifiedKeys: true`. Missing or unknown keys are then rejected with HTTP 401 even in observe mode. Protect the configuration file and rotate credentials if exposed. This is shared API-key authentication, not end-user authentication, per-user authorization, or proof that a caller is a benign agent.
+
 ## Scope
 
 The supported enforcement boundary is HTTP traffic that traverses the AgentGuard reverse proxy or correctly installed Node.js middleware, including HTTP-based MCP routes. Direct shell/process, filesystem, browser, database, cloud and non-HTTP MCP operations, plus traffic that bypasses the proxy or middleware, are outside the product's direct enforcement boundary.

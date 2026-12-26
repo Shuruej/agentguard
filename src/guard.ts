@@ -186,7 +186,9 @@ export async function evaluateRequest(
   const day = utcDay(now);
 
   let violation: Violation | null = null;
-  if (hasConflictingApiCredentials(req.headers)) {
+  if (config.requireVerifiedKeys === true && identity !== "verified_agent") {
+    violation = { reason: "verified_identity_required", status: 401, detail: "A configured verified API key is required." };
+  } else if (hasConflictingApiCredentials(req.headers)) {
     violation = { reason: "conflicting_auth_headers", status: 400 };
   } else if (mcpEnabled && mcpRoute && req.method.toUpperCase() === "POST" && req.body && req.body.length > 0 && !body.isJson) {
     violation = { reason: "mcp_invalid_json", status: 400 };
@@ -319,7 +321,7 @@ export async function evaluateRequest(
   };
 
   if (violation) {
-    if (config.mode === "enforce" || ["mcp_batch_not_supported", "mcp_invalid_json", "conflicting_auth_headers"].includes(violation.reason)) {
+    if (config.mode === "enforce" || ["mcp_batch_not_supported", "mcp_invalid_json", "conflicting_auth_headers", "verified_identity_required"].includes(violation.reason)) {
       if (reservation) store.rollbackRequest(reservation, principalId, day, cost);
       else if (reservedSpend) store.refundSpend(principalId, day, cost);
       store.recordEvent({
