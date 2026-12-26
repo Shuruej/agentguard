@@ -35,14 +35,19 @@ export function canonicalizePath(rawPath: string): string {
   return normalizePath(rawPath, true);
 }
 
-/** Safely normalizes a request path while preserving the caller's path casing. */
+/** Validates and preserves the original request-target path for upstream forwarding. */
 export function normalizePathForForwarding(rawPath: string): string {
-  return normalizePath(rawPath, false);
+  if (typeof rawPath !== "string" || !rawPath.startsWith("/")) throw new InvalidPathError("Path must be an absolute URL path.");
+  if (rawPath.includes("\\") || /%(?:5c|00|3f|23)/i.test(rawPath)) throw new InvalidPathError("Path contains a backslash, null byte, or encoded query/fragment delimiter.");
+  try { decodeURIComponent(rawPath); }
+  catch { throw new InvalidPathError("Path contains invalid percent encoding."); }
+  if (/%(?:25)*(?:5c|00|3f|23)/i.test(rawPath)) throw new InvalidPathError("Path contains a nested encoded control character or delimiter.");
+  return rawPath;
 }
 
 function normalizePath(rawPath: string, lowercase: boolean): string {
   if (typeof rawPath !== "string" || !rawPath.startsWith("/")) throw new InvalidPathError("Path must be an absolute URL path.");
-  if (rawPath.includes("\\") || /%(?:2f|5c|00|3f|23)/i.test(rawPath)) throw new InvalidPathError("Encoded path separators, null bytes, and encoded query/fragment delimiters are not allowed.");
+  if (rawPath.includes("\\") || /%(?:5c|00|3f|23)/i.test(rawPath)) throw new InvalidPathError("Encoded backslashes, null bytes, and encoded query/fragment delimiters are not allowed.");
   let decoded: string;
   try { decoded = decodeURIComponent(rawPath); }
   catch { throw new InvalidPathError("Path contains invalid percent encoding."); }
@@ -50,16 +55,19 @@ function normalizePath(rawPath: string, lowercase: boolean): string {
     throw new InvalidPathError("Path contains an ambiguous separator or control character.");
   }
   const segments: string[] = [];
-  for (const segment of decoded.split("/")) {
-    if (!segment || segment === ".") continue;
-    if (segment === "..") { segments.pop(); continue; }
+  for (const rawSegment of decoded.split("/")) {
+    // Matrix parameters and trailing dot/space variants are treated as equivalent
+    // for policy matching because common upstream stacks discard them.
+    const matrixFreeSegment = rawSegment.split(";", 1)[0];
+    if (matrixFreeSegment === ".") continue;
+    if (matrixFreeSegment === "..") { segments.pop(); continue; }
+    const segment = matrixFreeSegment.replace(/[. ]+$/g, "");
+    if (!segment) continue;
     segments.push(lowercase ? segment.toLowerCase() : segment);
   }
-  // encodeURI escapes decoded segment content while preserving legal path delimiters.
   const normalized = "/" + segments.join("/");
-  const preserveTrailingSlash = !lowercase && rawPath.length > 1 && rawPath.endsWith("/") && segments.length > 0;
-  try { return encodeURI(normalized + (preserveTrailingSlash ? "/" : "")); }
-  catch { throw new InvalidPathError("Path cannot be safely encoded for upstream forwarding."); }
+  try { return encodeURI(normalized); }
+  catch { throw new InvalidPathError("Path cannot be safely canonicalized."); }
 }
 
 export function headerValue(

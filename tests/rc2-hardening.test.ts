@@ -70,11 +70,11 @@ describe("AgentGuard RC2 P0/P1 hardening",()=>{
     const target=createServer((req,res)=>{forwarded.push(req.url??"");req.resume();res.end("unexpected");});servers.push(target);const targetPort=await listen(target);
     const {proxy,port}=await proxyFor(targetPort,[{path:"/api/danger",method:"POST",validation:{action:"block"}}]);
     try{
-      for(const path of ["/api/danger","/api/danger/","/api//danger","/api/./danger","/API/danger"]){
+      for(const path of ["/api/danger","/api/danger/","/api//danger","/api/./danger","/API/danger","/api%2fdanger","/api;jsessionid=1/danger","/api./danger","/api%20/danger"]){
         const result=await request(port,path,{action:"blocked"});
         expect(result.status, path).toBe(403);
       }
-      for(const path of ["/api%2fdanger","/api%5cdanger","/api%00danger"]){
+      for(const path of ["/api%5cdanger","/api%00danger"]){
         const result=await request(port,path,{action:"ambiguous"});
         expect(result.status, path).toBe(400);
         expect(JSON.parse(result.body).error).toBe("invalid_path");
@@ -83,13 +83,17 @@ describe("AgentGuard RC2 P0/P1 hardening",()=>{
     }finally{await proxy.close();}
   });
 
-  it("forwards the same safely normalized path while preserving caller casing",async()=>{
+  it("preserves the exact encoded upstream path while policy matching normalizes equivalent paths",async()=>{
     let seen="";
     const target=createServer((req,res)=>{seen=req.url??"";req.resume();res.end("ok");});servers.push(target);const targetPort=await listen(target);
-    const {proxy,port}=await proxyFor(targetPort,[{path:"/api/safe/item",method:"POST"}]);
+    const {proxy,port}=await proxyFor(targetPort,[{path:"/api/safe/item",method:"POST"},{path:"/files/*",method:"POST"}]);
     try{
       const result=await request(port,"/API//SAFE/./ITEM/",{ok:true});
-      expect(result.status).toBe(200);expect(seen).toBe("/API/SAFE/ITEM/");
+      expect(result.status).toBe(200);expect(seen).toBe("/API//SAFE/./ITEM/");
+      const encoded=await request(port,"/Files/group%2Fproject",{ok:true});
+      expect(encoded.status).toBe(200);expect(seen).toBe("/Files/group%2Fproject");
+      const reserved=await request(port,"/Files/a%3Bb%2Bc",{ok:true});
+      expect(reserved.status).toBe(200);expect(seen).toBe("/Files/a%3Bb%2Bc");
     }finally{await proxy.close();}
   });
 

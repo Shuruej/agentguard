@@ -61,12 +61,18 @@ describe("RC3 remaining review findings",()=>{
     expect(canonicalizePath("/API/Customers/ABC123")).toBe("/api/customers/abc123");
     expect(normalizePathForForwarding("/API/Customers/ABC123")).toBe("/API/Customers/ABC123");
     expect(normalizePathForForwarding("/Files/A%20B")).toBe("/Files/A%20B");
+    expect(normalizePathForForwarding("/Files/group%2Fproject")).toBe("/Files/group%2Fproject");
+    expect(normalizePathForForwarding("/Files/a%3Bb%2Bc")).toBe("/Files/a%3Bb%2Bc");
     expect(normalizePathForForwarding("/api/items/")).toBe("/api/items/");
     expect(normalizePathForForwarding("/api/items")).toBe("/api/items");
     expect(normalizePathForForwarding("/")).toBe("/");
     expect(canonicalizePath("/files/100%25done")).toBe("/files/100%25done");
     expect(canonicalizePath("/files/%2520")).toBe("/files/%2520");
     expect(canonicalizePath("/files/A%20B")).toBe("/files/a%20b");
+    expect(canonicalizePath("/admin;jsessionid=1/x")).toBe("/admin/x");
+    expect(canonicalizePath("/admin./x")).toBe("/admin/x");
+    expect(canonicalizePath("/admin%20/x")).toBe("/admin/x");
+    expect(canonicalizePath("/api/group%2Fproject")).toBe("/api/group/project");
     expect(()=>canonicalizePath("/files/%252e%252e/secret")).toThrow();
     expect(()=>canonicalizePath("/files/%252fsecret")).toThrow();
     expect(()=>canonicalizePath("/files/%25252fsecret")).toThrow();
