@@ -405,6 +405,47 @@ describe("middleware & end-to-end reverse proxy", () => {
     } finally { await proxy.close(); }
   });
 
+  it("releases a write reservation only when ECONNREFUSED proves no request bytes reached upstream", async () => {
+    const probe = createServer();
+    const port = await listen(probe);
+    await new Promise<void>((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
+    const store = newStore();
+    const proxy = createProxyServer(baseConfig({
+      targetUrl: `http://127.0.0.1:${port}`,
+      routes: [{ path: "/api/charge", method: "POST", maxPerWindow: 10, windowSec: 60 }]
+    }), store);
+    const address = await proxy.listen();
+    const payload = Buffer.from(JSON.stringify({ amount: 25, currency: "USD" }));
+    const send = () => new Promise<{ status: number; body: string; headers: import("node:http").IncomingHttpHeaders }>((resolve, reject) => {
+      const request = httpRequest({ hostname: "127.0.0.1", port: address.port, path: "/api/charge", method: "POST", headers: { "content-type": "application/json", "content-length": String(payload.length), "x-api-key": VERIFIED_KEY } }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), headers: response.headers }));
+      });
+      request.on("error", reject);
+      request.end(payload);
+    });
+    try {
+      const refused = await send();
+      expect(refused.status).toBe(502);
+      expect(refused.headers["x-agentguard-not-forwarded"]).toBe("true");
+      expect(JSON.parse(refused.body).not_forwarded).toBe(true);
+      expect(store.getUnresolvedWrites(10)).toHaveLength(0);
+
+      let upstreamHits = 0;
+      const upstream = createServer((req, res) => { upstreamHits++; req.resume(); res.end("charged"); });
+      servers.push(upstream);
+      await new Promise<void>((resolve, reject) => upstream.listen(port, "127.0.0.1", (error?: Error) => error ? reject(error) : resolve()));
+      const retried = await send();
+      expect(retried.status).toBe(200);
+      expect(retried.body).toBe("charged");
+      expect(upstreamHits).toBe(1);
+      expect(store.getUnresolvedWrites(10)).toHaveLength(0);
+    } finally {
+      await proxy.close();
+      store.close();
+    }
+  });
   it("streams Server-Sent Events without buffering the upstream response", async () => {
     const upstream = createServer((_req, res) => {
       res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache", "x-accel-buffering": "no" });

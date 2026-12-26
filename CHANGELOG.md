@@ -3,6 +3,7 @@
 All notable AgentGuard changes are recorded here. This project is currently in release-candidate development; no stable `1.0.0` release has been published.
 
 ## 1.0.0-rc.3 - unreleased
+- Release a write reservation after a fresh upstream connection is explicitly refused (`ECONNREFUSED`), and return a `not_forwarded` signal so clients can safely retry; ambiguous upstream failures remain uncertain.
 - Added optional strict verified-key enforcement to prevent client-controlled identities from creating arbitrary per-principal buckets; missing or unknown keys receive HTTP 401, including in observe mode.
 
 - Preserve original encoded request paths upstream while canonical policy matching accounts for encoded slashes, servlet matrix parameters and trailing dot/space variants.

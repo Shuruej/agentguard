@@ -185,17 +185,21 @@ function forward(
     });
 
     upstream.on("timeout", () => upstream.destroy(new Error("upstream timeout")));
-    upstream.on("error", (err) => {
+    upstream.on("error", (err: NodeJS.ErrnoException) => {
+      // A refused fresh TCP connection with zero bytes written proves the request never reached upstream.
+      const definitelyNotForwarded = err.code === "ECONNREFUSED"
+        && upstream.reusedSocket !== true;
       if (!res.headersSent && !res.destroyed) {
         res.statusCode = 502;
         res.setHeader("content-type", "application/json; charset=utf-8");
-        res.end(JSON.stringify({ error: "upstream_error", message: err.message }));
+        if (definitelyNotForwarded) res.setHeader("x-agentguard-not-forwarded", "true");
+        res.end(JSON.stringify({ error: "upstream_error", message: err.message, ...(definitelyNotForwarded ? { not_forwarded: true } : {}) }));
       } else if (!res.destroyed) {
         // Headers are already committed: ending cleanly would make a truncated SSE/MCP
         // response look successful. Destroy the downstream socket so clients detect failure.
         res.destroy();
       }
-      finish("uncertain");
+      finish(definitelyNotForwarded ? "released" : "uncertain");
     });
 
     if (body && body.length > 0) upstream.write(body);
