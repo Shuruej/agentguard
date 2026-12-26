@@ -2,6 +2,7 @@
 
 Last updated: 2026-12-26
 Candidate branch: `hardening/rc3-high-fix`
+Candidate commit: `917bce9`
 
 This file records evidence for the current release candidate. It is not a production-readiness certification. Every result is tied to the tested environment and workload described below.
 
@@ -19,30 +20,30 @@ This file records evidence for the current release candidate. It is not a produc
 | Short CI soak | 30-second traffic phase plus 60-second idle/GC drain, 8 workers | Pass |
 | Local extended soak | Windows development machine, 10-minute traffic phase plus 60-second idle/GC drain, 8 workers | Pass |
 | Package smoke test | Packed tarball installed into a separate temporary npm project; CLI init/version/doctor and package export checked | Pass |
-| CodeQL | JavaScript/TypeScript and GitHub Actions analyses | Pass on preceding workflow run; latest candidate run pending at time of update |
+| CodeQL | JavaScript/TypeScript and GitHub Actions analyses, run `51941807521` | Pass |
 
 ## Load and soak measurements
 
 ### GitHub Actions k6 profile
 
-- 363,289 HTTP requests over the 45-second traffic phase.
-- 0 failed requests; all 363,289 checks succeeded.
-- p95 request latency: 2.41 ms.
-- p99 request latency: 8.61 ms.
-- Maximum configured virtual users: 15 (12 readers and 3 writers).
+- 131,225 HTTP requests over the 45-second traffic phase.
+- 0 failed requests; all 131,225 checks succeeded.
+- p95 request latency: 6.15 ms.
+- p99 request latency: 13.77 ms.
+- 15 maximum VUs (12 readers and 3 writers), with stable low-cardinality URL tags.
 - Synthetic local upstream and in-memory test store on a GitHub-hosted Ubuntu runner.
 
 These figures are regression measurements for this synthetic setup, not a capacity promise or a production benchmark.
 
 ### GitHub Actions short soak
 
-- 41,176 requests.
+- 58,859 requests.
 - 0 failures.
 - 8 concurrent workers.
-- Total elapsed time: 90.026 seconds, including the 60-second idle/GC drain.
-- RSS growth: 5 MiB.
-- Request p95: 7.52 ms.
-- Health endpoint p95: 10.48 ms.
+- Total elapsed time: 90.023 seconds, including the 60-second idle/GC drain.
+- RSS growth: 59 MiB against a 128 MiB limit.
+- Request p95: 7.30 ms.
+- Health endpoint p95: 6.15 ms.
 
 ### Local extended soak
 
@@ -65,12 +66,12 @@ These figures are regression measurements for this synthetic setup, not a capaci
 
 ## Remaining release blockers or explicit limitations
 
-- [ ] Latest CI run must finish all six OS/Node matrix jobs; macOS jobs were still queued when this evidence was written.
-- [ ] Fresh independent security review against the exact candidate commit. The earlier Claude review was conditional, not a final pass. Resolve all new critical/high findings before release.
+- [ ] Latest CI run `51941807269` on commit `917bce9`: Ubuntu Node 22/24 and Windows Node 22/24 passed; Toxiproxy, Caddy edge, k6 and short soak passed. Both macOS jobs were queued at the time of this update. A preceding full six-job matrix passed in run `51940531595` on commit `892af48`.
+- [ ] Fresh independent security review against exact candidate commit `917bce9`. The earlier Claude review was conditional, not a final pass. Resolve all new critical/high findings before release.
 - [ ] Full MCP compatibility review remains incomplete: a focused header-forwarding test is not a complete OAuth authorization flow or full resources/prompts/completion/resumability/legacy-SSE compatibility certification. Document unsupported features and test the supported subset against real clients.
 - [ ] Real public-edge deployment verification is still required for the actual customer deployment. The Caddy CI fixture verifies a local TLS edge, not every production ingress/network topology.
 - [ ] Physical disk exhaustion, power loss, filesystem corruption and host crash durability have not been simulated. SQL-trigger failure tests are not equivalent to physical storage failure.
-- [ ] Focused store tests cover 30-day event pruning, 90-day settled-spend pruning, preservation of unresolved spend, and UTC daily-budget rollover. The periodic prune timer is implemented, but timer-driven pruning over a long-running process and maintenance under multi-process contention have not been independently exercised.
+- [ ] Store tests verify 29/31-day event retention boundaries, 89/91-day settled-spend boundaries, preservation of unresolved spend, and UTC daily-budget rollover. The periodic prune timer is implemented, but timer-driven pruning over a long-running process and maintenance under multi-process contention have not been independently exercised.
 - [ ] A 48-hour soak has not been run. The defined 10-minute local and 30-second CI traffic profiles are shorter tests.
 - [ ] Mutation testing and coverage-guided fuzzing are not integrated. Previous candidate tools were removed after dependency audits surfaced vulnerabilities; do not reintroduce them without a clean dependency/security review.
 - [ ] Production deployment must enforce network egress controls so an agent cannot bypass the proxy by calling upstream services directly. AgentGuard does not control shell, filesystem, browser, database, Docker, stdio MCP or other traffic outside its HTTP proxy/middleware boundary.
