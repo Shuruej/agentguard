@@ -13,7 +13,7 @@ npm test
 npm run test:mcp
 ```
 
-The test suite includes route-policy, write-reservation, webhook, path-normalization, SQLite migration/contention, request-body limits, shutdown and false-positive regressions.
+The test suite includes route-policy, write-reservation, webhook, path-normalization, SQLite migration/contention, request-body limits, shutdown and false-positive regressions. Property-based invariants use fast-check to generate varied path and JSON inputs; a failing run reports a reproducible seed and counterexample that should be preserved as a regression test when it exposes a defect.
 
 Optional integration checks (PowerShell):
 
