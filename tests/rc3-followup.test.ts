@@ -11,7 +11,7 @@ import { hashPayload, parseBody, tokenizePayload, jaccard, canonicalizePath, nor
 import { validateConfig, defaultConfig, loadConfig, type AgentGuardConfig } from "../src/config.js";
 import { isGloballyRoutableAddress, runValidation } from "../src/validators.js";
 import { createProxyServer } from "../src/proxy.js";
-import { handleInspectionRequest, evaluateRequest } from "../src/guard.js";
+import { handleInspectionRequest, evaluateRequest, isMcpRoute } from "../src/guard.js";
 
 const servers: Server[]=[]; const stores: Store[]=[];
 const listen=(s:Server)=>new Promise<number>(resolve=>s.listen(0,"127.0.0.1",()=>resolve((s.address() as AddressInfo).port)));
@@ -24,6 +24,20 @@ describe("RC3 remaining review findings",()=>{
   it("loads UTF-8 JSON configuration files with a Windows BOM",()=>{
     const dir=mkdtempSync(join(tmpdir(),"agentguard-config-bom-"));const path=join(dir,"agentguard.json");
     try{writeFileSync(path,"\uFEFF"+JSON.stringify(base()),"utf8");expect(loadConfig(path).mode).toBe("enforce");}finally{rmSync(dir,{recursive:true,force:true});}
+  });
+  it("avoids materializing ordinary HTTP JSON objects without changing canonical fingerprints", () => {
+    const raw = Buffer.from("{\"b\":2,\"a\":1}");
+    const parsed = parseBody(raw, "application/json");
+    const lightweight = parseBody(raw, "application/json", false);
+    expect(lightweight.isJson).toBe(true);
+    expect(lightweight.json).toBeNull();
+    expect(hashPayload(lightweight)).toBe(hashPayload(parsed));
+    const invalidUtf8 = Buffer.concat([Buffer.from("{\"value\":\""), Buffer.from([0xff]), Buffer.from("\"}")]);
+    const validReplacement = Buffer.from("{\"value\":\"�\"}");
+    const invalid = parseBody(invalidUtf8, "application/json", false);
+    const replacement = parseBody(validReplacement, "application/json", false);
+    expect(invalid.isJson).toBe(false);
+    expect(hashPayload(invalid)).not.toBe(hashPayload(replacement));
   });
   it("preserves large JSON integer precision in write fingerprints",()=>{
     const a=parseBody(Buffer.from('{"amount":9007199254740992}'),"application/json");
@@ -91,6 +105,26 @@ describe("RC3 remaining review findings",()=>{
     expect(() => validateConfig({ ...base(), webhookAllowedOrigins: ["https://validator.example.test/decision"], routes: [route] })).toThrow(/exact origins/);
   });
 
+  it("rejects wildcard and credential configurations that would weaken policy", () => {
+    expect(() => validateConfig({ ...base(), targetUrl: "https://user:secret@api.example.test" })).toThrow(/credentials/);
+    expect(() => validateConfig({ ...base(), webhookAllowedOrigins: ["https://*.example.test"] })).toThrow(/exact origins/);
+    expect(() => validateConfig({ ...base(), mcp: { enabled: true, readOnlyTools: ["get_*"] } })).toThrow(/exact tool names/);
+    expect(() => validateConfig({ ...base(), routes: [{ path: "/api/*", method: "POST", readOnly: true }] })).toThrow(/wildcard paths/);
+  });
+  it("matches only explicitly configured MCP paths, not arbitrary URL segments named mcp", () => {
+    const cfg = validateConfig({ ...base(), mcp: { enabled: true, paths: ["/mcp", "/internal/agent-protocol/*"] } });
+    expect(isMcpRoute("/mcp", cfg)).toBe(true);
+    expect(isMcpRoute("/internal/agent-protocol/tools", cfg)).toBe(true);
+    expect(isMcpRoute("/admin/mcp/upload", cfg)).toBe(false);
+    expect(isMcpRoute("/public/mcp", cfg)).toBe(false);
+  });
+  it("does not apply semantic-loop heuristics unless a route explicitly opts in", async () => {
+    const store = newStore();
+    const cfg = base({ maxSimilarCalls: 2, similarityThreshold: 0.8, routes: [{ path: "/api/search", method: "GET", maxPerWindow: 100 }] });
+    const request = { method: "GET", path: "/api/search", query: "?q=weather", headers: { "x-api-key": "test-key" }, remoteAddress: "127.0.0.1", body: null };
+    const results = await Promise.all([evaluateRequest(request, cfg, store), evaluateRequest(request, cfg, store), evaluateRequest(request, cfg, store), evaluateRequest(request, cfg, store)]);
+    expect(results.every(result => result.verdict === "allowed")).toBe(true);
+  });
   it("rejects IPv6 benchmarking addresses that are not globally reachable", () => {
     expect(isGloballyRoutableAddress("2001:2::1")).toBe(false);
     expect(isGloballyRoutableAddress("2001:2:0:ffff::1")).toBe(false);

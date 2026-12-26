@@ -293,6 +293,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  console.error("[agentguard] fatal:", err);
+  const message = err instanceof Error ? err.message : String(err);
+  console.error("[agentguard]", message);
+  if (process.env.AGENTGUARD_DEBUG === "1" && err instanceof Error && err.stack) console.error(err.stack);
   process.exit(1);
 });

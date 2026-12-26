@@ -213,7 +213,7 @@ describe("per-route caps & semantic loop detection", () => {
 
   it("detects GET query-string semantic loops", async () => {
     const store = newStore();
-    const cfg = baseConfig({ maxSimilarCalls: 2, similarityThreshold: 0.7, routes: [{ path: "/api/search", method: "GET", maxPerWindow: 1000 }] });
+    const cfg = baseConfig({ maxSimilarCalls: 2, similarityThreshold: 0.7, routes: [{ path: "/api/search", method: "GET", maxPerWindow: 1000, semanticLoopDetection: true }] });
     const headers = { "x-api-key": VERIFIED_KEY };
     expect((await evaluateRequest(makeReq("GET", "/api/search", { headers, query: "?q=weather+in+paris" }), cfg, store)).verdict).toBe("allowed");
     expect((await evaluateRequest(makeReq("GET", "/api/search", { headers, query: "?q=weather+in+paris" }), cfg, store)).verdict).toBe("allowed");

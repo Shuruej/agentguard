@@ -70,7 +70,7 @@ export function defaultConfig(): AgentGuardConfig {
     webhookAllowedOrigins: [],
     inspectionToken: randomBytes(32).toString("hex"),
     dbPath: "./agentguard.db",
-    upstreamTimeoutMs: 30000,
+    upstreamTimeoutMs: 120000,
     requestBodyIdleTimeoutMs: 15000,
     requestBodyTimeoutMs: 120000
   };
@@ -106,6 +106,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
       if (u.protocol !== "http:" && u.protocol !== "https:") {
         errors.push("targetUrl must use http:// or https://");
       }
+      if (u.username || u.password) errors.push("targetUrl must not contain credentials; configure upstream authentication through request headers or a trusted gateway");
     } catch {
       errors.push("targetUrl must be a valid URL");
     }
@@ -155,7 +156,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
       for (const origin of r.webhookAllowedOrigins as string[]) {
         try {
           const parsed = new URL(origin);
-          if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash || origin !== parsed.origin) {
+          if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.hostname.includes("*") || parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash || origin !== parsed.origin) {
             errors.push("webhookAllowedOrigins entries must be exact origins (scheme + host + optional port), without paths, credentials, query or fragment");
           } else if (webhookAllowedOrigins.includes(parsed.origin)) {
             errors.push("webhookAllowedOrigins must not contain duplicates");
@@ -203,6 +204,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
           seenRoutes.push({method,path:canonicalRoutePath,index:i});
         }
         if (rt.readOnly !== undefined && typeof rt.readOnly !== "boolean") errors.push("routes[" + i + "].readOnly must be a boolean");
+        if (rt.readOnly === true && typeof rt.path === "string" && rt.path.includes("*")) errors.push("routes[" + i + "].readOnly cannot be used with wildcard paths; declare each side-effect-free endpoint explicitly");
         if (rt.semanticLoopDetection !== undefined && typeof rt.semanticLoopDetection !== "boolean") errors.push("routes[" + i + "].semanticLoopDetection must be a boolean");
         if (rt.releaseWriteOn4xx !== undefined && typeof rt.releaseWriteOn4xx !== "boolean") errors.push("routes[" + i + "].releaseWriteOn4xx must be a boolean");
         if (rt.upstreamTimeoutMs !== undefined && (typeof rt.upstreamTimeoutMs !== "number" || !Number.isInteger(rt.upstreamTimeoutMs) || rt.upstreamTimeoutMs < 1 || rt.upstreamTimeoutMs > 3600000)) errors.push("routes[" + i + "].upstreamTimeoutMs must be an integer between 1 and 3600000");
@@ -266,8 +268,9 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
       if (r.mcp.readOnlyTools !== undefined) {
         if (!Array.isArray(r.mcp.readOnlyTools) || r.mcp.readOnlyTools.some(name => typeof name !== "string" || name.trim().length === 0)) {
           errors.push("mcp.readOnlyTools must be an array of non-empty tool-name strings");
-        } else if (new Set(r.mcp.readOnlyTools).size !== r.mcp.readOnlyTools.length) {
-          errors.push("mcp.readOnlyTools must not contain duplicate tool names");
+        } else {
+          if ((r.mcp.readOnlyTools as string[]).some(name => name.includes("*"))) errors.push("mcp.readOnlyTools entries must be exact tool names; wildcards are not supported");
+          if (new Set(r.mcp.readOnlyTools).size !== r.mcp.readOnlyTools.length) errors.push("mcp.readOnlyTools must not contain duplicate tool names");
         }
       }
       if (r.mcp.paths !== undefined) {
@@ -317,7 +320,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     webhookAllowedOrigins,
     inspectionToken: typeof r.inspectionToken === "string" ? r.inspectionToken : undefined,
     dbPath: typeof r.dbPath === "string" ? r.dbPath : "./agentguard.db",
-    upstreamTimeoutMs: typeof r.upstreamTimeoutMs === "number" ? r.upstreamTimeoutMs : 30000,
+    upstreamTimeoutMs: typeof r.upstreamTimeoutMs === "number" ? r.upstreamTimeoutMs : 120000,
     requestBodyIdleTimeoutMs: typeof r.requestBodyIdleTimeoutMs === "number" ? r.requestBodyIdleTimeoutMs : 15000,
     requestBodyTimeoutMs: typeof r.requestBodyTimeoutMs === "number" ? r.requestBodyTimeoutMs : 120000
   };

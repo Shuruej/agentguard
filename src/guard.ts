@@ -69,7 +69,6 @@ function isReadOnlyMcpToolCall(body: ReturnType<typeof parseBody>, readOnlyTools
 
 export function isMcpRoute(path: string, config: AgentGuardConfig): boolean {
   if (config.mcp?.enabled === false) return false;
-  if (/(?:^|\/)mcp(?:\/|$)/i.test(path)) return true;
   return (config.mcp?.paths ?? ["/mcp"]).some(pattern => pattern.endsWith("*") ? path.startsWith(pattern.slice(0,-1)) : path === pattern);
 }
 
@@ -157,15 +156,17 @@ export async function evaluateRequest(
   const agentId = computeAgentId(req.headers, identity, req.remoteAddress, config);
   const principalId = computePrincipalId(req.headers, identity, req.remoteAddress);
   const contentType = headerValue(req.headers, "content-type");
-  const body = parseBody(req.body, contentType);
   const canonicalPath = canonicalizePath(req.path);
   const route = matchRoute(req.method, canonicalPath, config.routes ?? []);
+  const mcpEnabled = config.mcp?.enabled !== false;
+  const mcpRoute = isMcpRoute(canonicalPath, config);
+  // Parse into an object only where protocol classification or a validation hook needs it.
+  // Ordinary HTTP writes still receive lossless canonical fingerprinting from raw bytes.
+  const body = parseBody(req.body, contentType, mcpRoute || Boolean(route?.validation));
   const routeKey = route
     ? `${(route.method ?? "*").toUpperCase()}:${route.path}`
     : `${req.method.toUpperCase()}:${canonicalPath}`;
 
-  const mcpEnabled = config.mcp?.enabled !== false;
-  const mcpRoute = isMcpRoute(canonicalPath, config);
   // JSON-RPC lifecycle exemptions apply only on configured MCP routes. A REST
   // endpoint must never gain an exemption by sending an MCP-shaped payload.
   const mcpSessionTermination = mcpEnabled && mcpRoute && req.method.toUpperCase() === "DELETE" && Boolean(headerValue(req.headers, "mcp-session-id")?.trim());
@@ -179,7 +180,8 @@ export async function evaluateRequest(
   const isMutating = mcpRoute
     ? (toolsCall ? !readOnlyToolCall : readOnlyMcpMethod ? false : MUTATING_METHODS.has(req.method.toUpperCase()))
     : MUTATING_METHODS.has(req.method.toUpperCase()) && route?.readOnly !== true;
-  const tokens = tokenizePayload(body, req.query);
+  const shouldDetectSemanticLoop = !readOnlyToolCall && (route?.semanticLoopDetection ?? false);
+  const tokens = shouldDetectSemanticLoop ? tokenizePayload(body, req.query) : [];
   const idemKey = headerValue(req.headers, "idempotency-key")?.trim() || undefined;
   const payloadHash = isMutating ? hashWriteRequest(body, req.method, req.fingerprintPath ?? canonicalPath, req.query) : "";
   const cost = route?.costPerCallUsd ?? 0;
@@ -223,7 +225,6 @@ export async function evaluateRequest(
   }
   // An explicitly allowlisted MCP read-only tool is safe to repeat with different arguments.
   // Keep rate limits, budgets and validation active; only skip semantic-loop classification.
-  const shouldDetectSemanticLoop = !readOnlyToolCall && (route?.semanticLoopDetection ?? !isMutating);
   if (!violation && !mcpLifecycle && shouldDetectSemanticLoop && tokens.length > 0) {
     const windowSec = config.windowSec ?? 60;
     const maxSimilar = config.maxSimilarCalls ?? 3;

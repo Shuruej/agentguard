@@ -7,7 +7,7 @@ AgentGuard is a free, open-source, self-hosted HTTP reverse proxy and Node.js mi
 ## Try it quickly
 
 ```bash
-git clone --branch hardening/rc3 https://github.com/Shuruej/agentguard.git
+git clone --branch hardening/rc3-high-fix https://github.com/Shuruej/agentguard.git
 cd agentguard
 npm ci
 npm run build
@@ -42,7 +42,7 @@ SQLite database using the pinned `better-sqlite3` native runtime driver through 
 | MCP lifecycle and tool safety | JSON-RPC lifecycle methods are exempt from route rate limits only on recognized MCP routes; ordinary REST routes cannot obtain this exemption by sending MCP-shaped JSON. Batch arrays are rejected; MCP requests require UTF-8 JSON and identity content encoding. Protocol retrieval methods (including resource-template listing) are reads; `tools/call` is a write by default unless its exact name is in `mcp.readOnlyTools`. The tool allowlist only skips duplicate-write protection; route limits, budgets and validation remain active. |
 | Canonical paths | Policy matching uses a lowercase canonical path that accounts for percent-decoded separators, servlet matrix parameters, and trailing dot/space variants. Upstream forwarding preserves the original encoded request path and casing. Encoded slashes are supported and remain encoded upstream; backslashes, null bytes, encoded query/fragment delimiters and malformed percent-encoding are rejected with HTTP 400. |
 | Unmatched routes | `defaultPolicy: "allow" | "deny"`; generated configuration defaults to `deny`. Configurations that omit the field retain `allow` for backward compatibility, and `agentguard doctor` warns. |
-| Semantic loop detection | Sliding-window Jaccard similarity on safe/read requests by default; mutating routes can opt in with `semanticLoopDetection: true` when similar-but-not-identical writes indicate a loop. It is off by default on writes to avoid flagging legitimate bulk operations. |
+| Semantic loop detection | Optional sliding-window Jaccard similarity, disabled by default to avoid false positives on polling and pagination. Enable `semanticLoopDetection: true` only on routes where repeated similar requests are genuinely unsafe. |
 | Duplicate write guard | Tracks writes as `pending`, `committed`, `released`, or `uncertain`; blocks active duplicates with `409`. A completed upstream `2xx` commits; non-`2xx` outcomes remain uncertain by default. Explicitly `readOnly: true` non-MCP HTTP routes skip duplicate-write reservations; MCP operations remain protected by protocol classification or the exact tool allowlist. |
 | Idempotency-Key | Does not disable duplicate protection. The key is scoped to principal + route + payload; reusing a key with a different payload returns `422 idempotency_key_conflict`. |
 | Per-route caps and daily budget | Route rate limits and a SQLite-persisted daily budget limit |
@@ -56,7 +56,7 @@ SQLite database using the pinned `better-sqlite3` native runtime driver through 
 
 The generated starter configuration is deliberately non-disruptive: `mode` starts as `observe`, unmatched routes use `defaultPolicy: "deny"`, `routes` and `verifiedKeys` start empty, `requireVerifiedKeys` defaults to `false` for compatibility, and MCP HTTP handling is enabled for `/mcp`. For a protected deployment, configure real `verifiedKeys` and set `requireVerifiedKeys: true`; this rejects unauthenticated and unknown-key traffic even in observe mode. This authentication gate is intentionally not observational. Observe mode records `would_block` decisions but does not enforce ordinary policy violations. Add explicit route rules and verified API keys, run `agentguard doctor`, inspect the decisions, then switch to `mode: "enforce"` when the policy matches your application. Protocol-invalid MCP requests and conflicting credentials remain hard errors.
 
-Every supported setting can be overridden in the JSON config. Global defaults cover the general budget, rate window, semantic-loop threshold, write-deduplication window, listener, upstream timeout, database path, MCP paths, the exact `mcp.readOnlyTools` allowlist and `webhookAllowedOrigins`. Webhook validation requires an exact scheme/host/port origin in that allowlist. Route-level settings override the global rate window and add per-route request limits, costs and validation. Unknown keys and invalid values are rejected instead of silently ignored. See [Configuration reference](CONFIGURATION.md) for the beginner, custom and advanced configuration levels, supported fields, defaults and decision explanations.
+Every supported setting can be overridden in the JSON config. Global defaults cover the general budget, rate window, semantic-loop threshold, write-deduplication window, listener, upstream timeout, database path, explicit MCP paths (default `/mcp`), the exact `mcp.readOnlyTools` allowlist and `webhookAllowedOrigins`. Webhook validation requires an exact scheme/host/port origin in that allowlist. Route-level settings override the global rate window and add per-route request limits, costs and validation. Unknown keys and invalid values are rejected instead of silently ignored. See [Configuration reference](CONFIGURATION.md) for the beginner, custom and advanced configuration levels, supported fields, defaults and decision explanations.
 
 ## MCP server example
 
@@ -113,7 +113,9 @@ For an Express 5 application, load the same config and SQLite store, capture the
 
 ```js
 import express from "express";
-import { createAgentGuard, createSqliteStore, loadConfig } from "agentguard";
+import { createAgentGuard } from "./dist/guard.js";
+import { createSqliteStore } from "./dist/store.js";
+import { loadConfig } from "./dist/config.js";
 
 const config = loadConfig("agentguard.config.json");
 const store = createSqliteStore(config.dbPath);
@@ -161,7 +163,7 @@ The duplicate-write fingerprint includes the HTTP method, original encoded path 
 
 AgentGuard maintains two path representations. Policy matching uses a lowercase canonical path so route controls behave consistently. Upstream forwarding uses a separately validated raw path that preserves the caller's original encoding and casing, which matters for case-sensitive resource IDs and routes. The policy representation decodes percent-encoding, collapses repeated separators, resolves dot segments, strips servlet-style matrix parameters and trims trailing dots/spaces per segment before case-insensitive matching. This deliberately errs toward applying a configured restriction when common upstream stacks may normalize a path into the same resource. The forwarding representation validates but preserves the original raw path exactly, including percent-encoded reserved characters, repeated separators, dot segments, trailing slash and caller casing. Encoded slashes such as GitLab-style `group%2Fproject` identifiers remain encoded on the upstream request. Backslashes, null bytes, encoded query/fragment delimiters, nested encoded traversal/control delimiters and malformed percent-encoding are rejected. Configure route paths in lowercase.
 
-JSON-RPC batch arrays are not supported on MCP routes. Send one JSON-RPC request per HTTP request. MCP routes reject compressed request bodies and require valid UTF-8 JSON. A UTF-8 BOM is accepted for parsing; UTF-16 and malformed JSON bodies are rejected. Paths containing an mcp segment are treated as MCP routes.
+JSON-RPC batch arrays are not supported on MCP routes. Send one JSON-RPC request per HTTP request. MCP routes reject compressed request bodies and require valid UTF-8 JSON. A UTF-8 BOM is accepted for parsing; UTF-16 and malformed JSON bodies are rejected. Only paths explicitly listed in `mcp.paths` are treated as MCP routes; the default is `/mcp`.
 
 ## Transport and deployment
 

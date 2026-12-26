@@ -44,7 +44,7 @@ describe("AgentGuard RC3 reproduced-finding fixes",()=>{
     try{for(let i=0;i<4;i++){const r=await rawRequest(port,"/write",Buffer.from(JSON.stringify({same:true})),{"content-type":"application/json","authorization":"Bearer good","x-api-key":`rotating-${i}`,"connection":"x-api-key"});expect(r.status).toBe(400);expect(JSON.parse(r.body).error).toBe("conflicting_auth_headers");}expect(hits).toBe(0);}finally{await proxy.close();}
   });
   it("rejects compressed MCP requests in Node middleware before body parsing",async()=>{
-    const s=store();const guard=createAgentGuard(config(1,[]),s);let statusCode=200;let responseBody="";let nextCalled=false;const responseHeaders:Record<string,string>={};
+    const s=store();const guard=createAgentGuard(config(1,[],{mcp:{enabled:true,paths:["/api/mcp"]}}),s);let statusCode=200;let responseBody="";let nextCalled=false;const responseHeaders:Record<string,string>={};
     const req:any={url:"/api/mcp",method:"POST",headers:{"content-encoding":"gzip"},body:Buffer.from("compressed"),socket:{remoteAddress:"127.0.0.1"},resume(){this.drained=true;}};
     const res:any={setHeader(k:string,v:string){responseHeaders[k]=v;},end(v:string){responseBody=v;}};Object.defineProperty(res,"statusCode",{get:()=>statusCode,set:v=>{statusCode=v;}});
     await guard.middleware(req,res,()=>{nextCalled=true;});expect(statusCode).toBe(415);expect(JSON.parse(responseBody).error).toBe("unsupported_content_encoding");expect(nextCalled).toBe(false);expect(req.drained).toBe(true);
@@ -102,7 +102,7 @@ describe("AgentGuard RC3 reproduced-finding fixes",()=>{
     }finally{for(const req of reqs)req.destroy();await delay(100);await proxy.close();}
   });
   it("rejects compressed, BOM-invalid and alternate-path MCP batches",async()=>{
-    let hits=0;const target=createServer((req,res)=>{hits++;req.resume();res.end("unexpected");});servers.push(target);const tp=await listen(target);const {proxy,port}=await proxyFor(tp,[{path:"/mcp",method:"POST",maxPerWindow:100},{path:"/api/mcp",method:"POST",maxPerWindow:100},{path:"/api/bridge",method:"POST",maxPerWindow:100}],{mcp:{enabled:true,paths:["/api/bridge"]}});
+    let hits=0;const target=createServer((req,res)=>{hits++;req.resume();res.end("unexpected");});servers.push(target);const tp=await listen(target);const {proxy,port}=await proxyFor(tp,[{path:"/mcp",method:"POST",maxPerWindow:100},{path:"/api/mcp",method:"POST",maxPerWindow:100},{path:"/api/bridge",method:"POST",maxPerWindow:100}],{mcp:{enabled:true,paths:["/mcp","/api/mcp","/api/bridge"]}});
     try{const batch=Buffer.from(JSON.stringify(Array.from({length:20},(_,i)=>({jsonrpc:"2.0",id:i+1,method:"tools/call",params:{name:"demo",arguments:{i}}}))));
       const gzip=await rawRequest(port,"/mcp",gzipSync(batch),{"content-type":"application/json","content-encoding":"gzip","x-api-key":KEY});expect(gzip.status).toBe(415);expect(JSON.parse(gzip.body).error).toBe("unsupported_content_encoding");
       const utf8bom=await rawRequest(port,"/mcp",Buffer.concat([Buffer.from([0xef,0xbb,0xbf]),batch]),{"content-type":"application/json","x-api-key":KEY});expect(utf8bom.status).toBe(400);expect(JSON.parse(utf8bom.body).error).toBe("mcp_batch_not_supported");

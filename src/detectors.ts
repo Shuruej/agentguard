@@ -165,12 +165,16 @@ export function computeAgentId(
   return `${identity}:${sha256hex(`${remoteAddress ?? ""}|${ua}`).slice(0, 16)}`;
 }
 
-export function parseBody(buf: Buffer | null, contentType?: string): ParsedBody {
+export function parseBody(buf: Buffer | null, contentType?: string, parseJson = true): ParsedBody {
   if (!buf || buf.length === 0) return { raw: null, json: null, isJson: false };
   const ct = (contentType ?? "").toLowerCase();
   const firstNonWhitespace = buf.find(byte => byte !== 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0d);
   const looksJson = ct.includes("json") || firstNonWhitespace === 0x7b || firstNonWhitespace === 0x5b;
   if (looksJson) {
+    if (!parseJson) {
+      try { new TextDecoder("utf-8", { fatal: true }).decode(buf); return { raw: buf, json: null, isJson: true }; }
+      catch { return { raw: buf, json: null, isJson: false }; }
+    }
     try {
       // Buffer.toString("utf8") silently replaces malformed byte sequences with U+FFFD.
       // MCP requires UTF-8, so decode strictly before parsing rather than accepting
@@ -277,13 +281,24 @@ function normalizeNumberToken(token: string): string {
 
 function canonicalJsonLossless(source: string, omitTopLevelId = false): string {
   let i = 0;
-  const ws = (): void => { while (i < source.length && /\s/.test(source[i]!)) i++; };
+  const ws = (): void => {
+    while (i < source.length) {
+      const c = source.charCodeAt(i);
+      if (c !== 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d) break;
+      i++;
+    }
+  };
+  const numberPattern = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
   const parseString = (): string => { const start = i++; while (i < source.length) { const c = source[i++]!; if (c === "\\") { i++; continue; } if (c === '"') return JSON.stringify(JSON.parse(source.slice(start, i))); } throw new Error("unterminated JSON string"); };
   const parseValue = (omitId = false): string => {
     ws(); const c = source[i]; if (c === '"') return parseString();
     if (c === "[") { i++; ws(); const items:string[]=[]; if(source[i]==="]"){i++;return "[]";} while(true){items.push(parseValue());ws();if(source[i]==="]"){i++;break;}if(source[i++]!==",")throw new Error("invalid JSON array");}return "["+items.join(",")+"]"; }
     if (c === "{") { i++;ws();const entries:Array<[string,string]>=[];if(source[i]==="}"){i++;return "{}";}while(true){ws();if(source[i]!== '"')throw new Error("invalid JSON key");const keyToken=parseString();const key=JSON.parse(keyToken) as string;ws();if(source[i++]!==":")throw new Error("missing colon");const v=parseValue();entries.push([key,v]);ws();if(source[i]==="}"){i++;break;}if(source[i++]!==",")throw new Error("invalid object");}const last=new Map<string,string>();for(const [k,v] of entries)last.set(k,v);const keys=[...last.keys()].filter(k=>!(omitId&&k==="id")).sort();return "{"+keys.map(k=>JSON.stringify(k)+":"+last.get(k)).join(",")+"}"; }
-    const rest=source.slice(i);const num=/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(rest);if(num){i+=num[0].length;return normalizeNumberToken(num[0]);}for(const literal of ["true","false","null"])if(rest.startsWith(literal)){i+=literal.length;return literal;}throw new Error("invalid JSON value");
+    numberPattern.lastIndex = i;
+    const num = numberPattern.exec(source);
+    if (num && num.index === i) { i = numberPattern.lastIndex; return normalizeNumberToken(num[0]); }
+    for (const literal of ["true", "false", "null"]) if (source.startsWith(literal, i)) { i += literal.length; return literal; }
+    throw new Error("invalid JSON value");
   };
   const result=parseValue(omitTopLevelId);ws();if(i!==source.length)throw new Error("trailing JSON data");return result;
 }

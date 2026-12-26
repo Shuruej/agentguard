@@ -23,7 +23,7 @@
   },
   "inspectionToken": "",
   "dbPath": "./agentguard.db",
-  "upstreamTimeoutMs": 30000,
+  "upstreamTimeoutMs": 120000,
   "defaultPolicy": "deny",
   "webhookAllowedOrigins": []
 }
