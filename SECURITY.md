@@ -2,7 +2,7 @@
 
 ## Release status
 
-AgentGuard has not published a stable `1.0.0` release yet. The current `hardening/rc3` branch is a release candidate for controlled review and testing, not a security certification.
+AgentGuard has not published a stable `1.0.0` release yet. The current `hardening/rc3-high-fix` branch is a release candidate for controlled review and testing, not a security certification.
 
 ## Reporting a vulnerability
 
