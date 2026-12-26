@@ -172,7 +172,13 @@ async function runDoctor(configPath: string, jsonOutput: boolean): Promise<void>
   }
 
   add("operating-mode", config.mode === "observe" ? "warn" : "pass", config.mode === "observe" ? "Ordinary policy violations are recorded as would_block; authentication and protocol hard errors may still block" : "Enforce mode is active: matching policy violations are blocked");
-  add("route-coverage", (config.routes ?? []).length > 0 ? "pass" : "warn", (config.routes ?? []).length > 0 ? `${(config.routes ?? []).length} explicit route policies configured` : "No explicit routes configured; add the real API routes you intend to protect");
+  const routeCount = (config.routes ?? []).length;
+  const routeDetail = routeCount > 0
+    ? String(routeCount) + " explicit route policies configured"
+    : config.defaultPolicy === "deny"
+      ? "No explicit routes configured and defaultPolicy is deny; every request will be blocked until you add the routes your agent actually uses"
+      : "No explicit routes configured; add the real API routes you intend to protect";
+  add("route-coverage", routeCount > 0 ? "pass" : "warn", routeDetail);
   add("verified-keys", (config.verifiedKeys ?? []).length === 0 ? "warn" : config.requireVerifiedKeys === true ? "pass" : "warn", (config.verifiedKeys ?? []).length === 0 ? "No verified API keys configured; agent identity will not be verified by configured keys" : config.requireVerifiedKeys === true ? `${(config.verifiedKeys ?? []).length} verified API key(s) configured; unknown or missing keys are rejected` : `${(config.verifiedKeys ?? []).length} verified API key(s) configured, but unverified callers are still accepted; set requireVerifiedKeys=true to reject them`);
   add("default-policy", config.defaultPolicy === "deny" ? "pass" : "warn",
     config.defaultPolicy === "deny" ? "Unmatched routes are denied" : "defaultPolicy=allow: unmatched routes pass without route-specific controls; set defaultPolicy=deny for fail-closed routing");

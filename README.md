@@ -195,6 +195,8 @@ AgentGuard v1.0 does **not** directly intercept or control:
 
 The aggregate request-body buffer limits and receive timeouts apply to the standalone reverse proxy. For middleware deployments, configure the host application body parser with appropriate size, concurrency and timeout limits; pre-parsed request bodies are allocated by the host application.
 
+Audit events are retained for 30 days and settled daily-spend rows for 90 days; pending and uncertain write records remain until reconciled. These retention periods are fixed in this release.
+
 A local agent can bypass a proxy if it retains an unrestricted direct network
 path. Use network egress controls, OS/container permissions and backend
 authorization to close those paths. AgentGuard is an enforcement layer, not a

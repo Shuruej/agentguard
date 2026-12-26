@@ -3,6 +3,7 @@
 All notable AgentGuard changes are recorded here. This project is currently in release-candidate development; no stable `1.0.0` release has been published.
 
 ## 1.0.0-rc.3 - unreleased
+- Improved doctor guidance for deny-by-default configurations with no routes, and documented fixed 30-day audit-event and 90-day settled-spend retention.
 - Made semantic-loop detection opt-in by default to avoid blocking ordinary polling/pagination; MCP classification now matches only configured paths, and the default upstream timeout is 120 seconds.
 - Reduced large-request CPU overhead by skipping unnecessary JSON object materialization and semantic tokenization, and using a linear-time scanner for lossless JSON number canonicalization while preserving strict UTF-8 handling. Tightened config validation for wildcard origins/tool names, wildcard read-only routes and target URL credentials.
 - Release a write reservation after a fresh upstream connection is explicitly refused (`ECONNREFUSED`), and return a `not_forwarded` signal so clients can safely retry; ambiguous upstream failures remain uncertain.
