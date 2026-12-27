@@ -84,6 +84,10 @@ npm test
 npm run test:mcp
 ```
 
+## Optional desktop dashboard
+
+AgentGuard also includes an optional local Tauri desktop companion in [`dashboard/`](dashboard/README.md). It connects to an already-running engine through the authenticated read-only inspection endpoints. It does not start another engine, change policy, or replace the CLI. The dashboard is separate from the core enforcement path and is not required to run AgentGuard.
+
 ## Quick start
 
 ```bash
