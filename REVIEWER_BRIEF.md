@@ -1,5 +1,14 @@
 # Independent review brief: AgentGuard 1.0.0-rc.3
 
+## Exact commit for fresh independent review
+
+Review only this source commit and its tree:
+- Repository: https://github.com/Shuruej/agentguard
+- Branch: hardening/rc3-high-fix
+- Commit: f02cb844bcedf6149663464f655d584d774233d1
+
+Earlier Gemini and Claude reviews were against older commits. Verify the remediation commits and tests, but do not treat prior review results as a pass for this commit. Report only reproducible findings with severity, file/line, impact, and a concrete reproduction. Do not modify the repository.
+
 Review this exact source candidate and its Windows x64 desktop companion. Do not make changes or silently fix issues during the review. Report findings first so they can be reconciled against one source of truth.
 
 ## Review goals

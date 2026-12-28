@@ -1,5 +1,15 @@
 # AgentGuard Desktop — Interactive QA Report
 
+## Final verification addendum (2026-12-28)
+
+- Verified source commit: f02cb844bcedf6149663464f655d584d774233d1.
+- Final dashboard result: 96/96 assertions passed, including Retry/reconnect after the engine was unavailable.
+- GitHub Actions CI on the same source commit: 10/10 jobs passed, final attempt 4.
+- CodeQL: passed; 0 open code-scanning alerts.
+- Windows Node 24.15.0: 149/149 tests, MCP E2E, HTTPS upstream smoke, and npm audit passed.
+- Windows mixed-traffic soak: 21,620 GET/POST/SSE requests, 0 failures, p95 234 ms.
+- The extracted MSI was relaunched and the dashboard returned to its connected state after the outage/reconnect test.
+
 Date: 2026-12-28
 Target: Windows x64 Tauri desktop application, installed MSI extracted into a clean directory and launched with the production launcher.
 Engine: AgentGuard 1.0.0-rc.3, Node.js v24.15.0.

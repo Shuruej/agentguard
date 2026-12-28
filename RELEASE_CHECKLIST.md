@@ -1,47 +1,32 @@
-# AgentGuard 1.0.0 release gate
+﻿# AgentGuard Release Checklist
 
-## Current candidate
+Candidate: AgentGuard 1.0.0-rc.3
+Verified source commit: f02cb844bcedf6149663464f655d584d774233d1
 
-- Branch: hardening/rc3-high-fix
-- Engine/source implementation commit: 489d54ecece58828f00efde800c6c9f8349f9531
-- Dashboard QA fix commit: 27ce4efea8ca93ba631551e5deae871a73e03f9a
-- Engine package: 1.0.0-rc.3
-- Windows desktop MSI: 1.0.0-1 (numeric MSI-compatible prerelease)
-- Candidate state: locally built and live-tested; exact-commit CI and CodeQL passed; independent Gemini/Claude review and deployment-specific gates remain.
-- This is not a stable 1.0.0 release.
+## Passed
 
-## Completed locally
+- [x] GitHub Actions CI: 10/10 jobs passed, final attempt 4.
+- [x] CodeQL passed; 0 open code-scanning alerts.
+- [x] Node 22.13 and Node 24 matrix on Ubuntu, Windows, and macOS.
+- [x] Network-fault injection, TLS/HTTP2 edge tests, k6 load, and CI soak.
+- [x] Windows Node 24.15.0 build and 149/149 test suite.
+- [x] MCP SDK E2E and HTTPS upstream smoke.
+- [x] Full and production-only npm audit: 0 vulnerabilities.
+- [x] Windows 10-minute GET/health soak.
+- [x] Windows mixed-traffic soak: 21,620 requests, 0 failures, GET/POST/SSE.
+- [x] Desktop dashboard QA: 96/96 assertions, including Retry/reconnect.
+- [x] CycloneDX production-dependency SBOM generated (34 components).
+- [x] MSI and release bundle hashes verified.
 
-- [x] Engine build and 149/149 tests across 13 files.
-- [x] Engine npm audit: 0 vulnerabilities.
-- [x] Desktop npm audit: 0 vulnerabilities.
-- [x] npm package installed in a clean smoke project; CLI and SQLite runtime smoke passed.
-- [x] Doctor: 9 passed, 0 failed, 5 configuration/deployment warnings.
-- [x] Frontend production build; Rust fmt and clippy with warnings denied; Rust tests 3/3.
-- [x] Windows x64 MSI built and administrative extraction verified.
-- [x] Live Tauri IPC and engine integration tested: settings, mode, guard toggles, activity search/details, filtered CSV, diagnostics and token non-persistence.
-- [x] Local launcher tested from an idle engine state; it started the engine and opened the MSI-extracted desktop app.
-- [x] Dashboard buttons and interactive controls: 59/59 assertions passed, plus 1/1 conditional Retry/reconnect assertion.
-- [x] Dashboard responsive QA: 36/36 assertions passed at six viewport widths.
-- [x] Conditional Retry/reconnect test: Retry appeared during engine outage; after engine restoration, clicking Retry reconnected the dashboard successfully.
-- [x] Quick-search focus and mobile Activity filter overflow defects fixed, MSI rebuilt and retested.
-- [x] Current source committed; working tree clean.
+## Open release gates
 
-## Completed exact-commit remote verification
+- [ ] Fresh independent Gemini and Claude audits against the exact verified commit. Older audit findings have remediation commits, but fresh sign-off is still required.
+- [ ] Clean Windows VM MSI install/uninstall test. Current device has no Windows Sandbox and the session is not elevated.
+- [ ] Authenticode signing with a trusted code-signing certificate. Current MSI is unsigned.
+- [ ] Production deployment validation with real API/MCP routes and credentials, agentguard doctor, and Enforce-mode traffic.
+- [ ] Host/container/network egress controls validated for the deployment so agents cannot bypass the proxy through direct network access.
+- [ ] Signed build provenance/attestation and final v1.0.0 tag/release review.
 
-- [x] Exact-commit cross-platform CI: 10/10 jobs passed; CodeQL: 2/2 analyses passed (GitHub runs 52278283103 and 52278283031).
-- [x] Exact-commit authenticated Toxiproxy fault injection, TLS/HTTP/2 edge, k6 load and short soak checks passed in GitHub Actions run 52278283103.
+## Release decision
 
-Evidence and exact artifact hashes: RELEASE_EVIDENCE.md. Reviewer instructions: REVIEWER_BRIEF.md.
-
-## Remaining release gates
-
-- [ ] Gemini independent security/code review.
-- [ ] Claude independent test run and adversarial review.
-
-- [ ] Clean Windows install/uninstall test in a disposable VM.
-- [ ] Deployment-specific egress controls proving agents cannot bypass the proxy.
-- [ ] Configure real routes and verified agent credentials; review doctor warnings before enforce mode.
-- [ ] Stable-release signing, SBOM/provenance and final version/tag review.
-
-Do not tag or publish stable 1.0.0 until every remaining gate is closed and evidence is attached to the exact release commit.
+Keep this as RC.3. Do not tag or announce stable v1.0.0 until the open gates are completed or explicitly waived.

@@ -1,3 +1,51 @@
+# AgentGuard Release Evidence
+
+> Current verification snapshot: 2026-12-28. This snapshot supersedes older gate statuses retained below for history.
+
+## Historical candidate metadata
+
+- Candidate: AgentGuard 1.0.0-rc.3
+- Branch: hardening/rc3-high-fix
+- Verified source commit: f02cb844bcedf6149663464f655d584d774233d1
+- Repository: https://github.com/Shuruej/agentguard
+- Working tree: clean; branch synchronized with origin.
+
+## Verification passed
+
+- GitHub Actions CI: 10/10 jobs passed, final attempt 4, on the verified source commit. This includes Node 22.13 and Node 24 on Ubuntu, Windows, and macOS, plus network-fault injection, TLS/HTTP2 edge testing, k6 load testing, and CI soak.
+  - Run: https://github.com/Shuruej/agentguard/actions/runs/52278283103
+- CodeQL: passed on the same source commit. Open code-scanning alerts: 0.
+  - Run: https://github.com/Shuruej/agentguard/actions/runs/52278283031
+- Windows Node 24.15.0 local verification: production build passed; 149/149 tests passed; MCP SDK E2E passed; HTTPS upstream smoke passed against https://example.com; full and production-only npm audit checks reported 0 vulnerabilities.
+- Windows 10-minute GET/health soak: completed successfully with 12 workers.
+- Windows mixed-traffic soak: 21,620 requests, 0 failures across 10,308 GET, 6,872 POST, and 4,440 SSE requests over 121.2 seconds. Latency: p50 74 ms, p95 234 ms, p99 264 ms, max 352 ms. RSS: approximately 247-248 MiB.
+- Desktop dashboard: 96/96 assertions passed, including interaction, dialogs, settings, export, diagnostics, responsive layouts, and the engine-unavailable Retry/reconnect path. The dashboard was restored to a connected state after testing.
+- CycloneDX SBOM generated for the npm production dependency graph: 34 components.
+
+## Artifact integrity
+
+- MSI: AgentGuard_1.0.0-1_x64_en-US.msi
+- MSI SHA-256: 59599820F273510BBF0AEF2D47AE73FCF8D385D6CCF14B234C98B18AA062883B
+- MSI Authenticode status: NotSigned.
+- CycloneDX SBOM SHA-256: 8E8B609E9BE6E43324B92E9B76D93F80C062D378A3D8912ABC436AA26A5A29DA
+- Mixed-traffic soak report SHA-256: 8743469359E58BC8CC926D0D84703397E5E1A05978DB33CFAA1F5DE4FA9200CD
+- Internal package hashes are recorded in SHA256SUMS.txt; the outer release ZIP hash is recorded in SHA256SUMS-OUTER.txt.
+
+## Remaining release blockers
+
+1. Fresh independent Gemini and Claude audits against commit f02cb844bcedf6149663464f655d584d774233d1 have not been submitted. Earlier reviews were against older commits (b7aed84 and 9fc3462); their reported code paths have subsequent remediation commits, but that is not a substitute for a fresh independent sign-off.
+2. A clean Windows VM install/uninstall test was not possible on the connected device: Windows Sandbox is unavailable and the session is not elevated.
+3. The MSI is unsigned. No trusted code-signing certificate is available on the device. Do not distribute it as a signed installer.
+4. Production deployment validation remains environment-specific: configure real API/MCP routes and credentials, run agentguard doctor, validate Enforce mode against real traffic, and apply host/container/network egress controls to prevent direct-network bypass.
+5. A signed build provenance/attestation has not been produced. The SBOM is generated and included, but it does not replace provenance.
+
+## Prior review remediation trail
+
+The older Claude/Gemini findings were followed by targeted hardening commits in the current branch, including trailing-slash preservation, MCP session teardown exemptions, incomplete upstream stream aborts, read-only MCP exemptions, encoded-path preservation, verified identity requirements for protected deployments, pre-delivery write refusal, large-body compatibility, and JSON fingerprint performance fixes. Relevant commits include 975ed21, 146ed14, edfa71, 5f441e1, 1fd1540, b0c09b6, 46b93ac, 1c1d18a, and a93d1bf.
+
+## Release decision
+
+The RC.3 candidate has passed the available automated, desktop, and local stress verification. Do not label or tag it as stable v1.0.0 yet until the remaining release blockers are completed or explicitly waived.
 # Current release-candidate evidence â€” 2026-12-28
 
 ## Source identity
@@ -13,7 +61,7 @@
 - Engine package version: 1.0.0-rc.3
 - Desktop Tauri/MSI version: 1.0.0-1. Windows Installer requires a numeric prerelease identifier; this remains a release candidate, not stable 1.0.0.
 
-## Automated verification
+## Historical automated verification
 
 | Check | Result |
 |---|---|
