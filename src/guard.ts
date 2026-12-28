@@ -1,5 +1,7 @@
 import type { AgentGuardConfig } from "./config.js";
-import { timingSafeEqual } from "node:crypto";
+import { readFileSync, writeFileSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { timingSafeEqual, randomUUID } from "node:crypto";
 import type { Store, Identity, Verdict } from "./store.js";
 import {
   classifyIdentity,
@@ -205,12 +207,13 @@ export async function evaluateRequest(
   const isMutating = mcpRoute
     ? (toolsCall ? !readOnlyToolCall : readOnlyMcpMethod ? false : MUTATING_METHODS.has(req.method.toUpperCase()))
     : MUTATING_METHODS.has(req.method.toUpperCase()) && route?.readOnly !== true;
-  const shouldDetectSemanticLoop = !readOnlyToolCall && (route?.semanticLoopDetection ?? false);
+  const shouldDetectSemanticLoop = config.loopDetectionEnabled !== false && !readOnlyToolCall && (route?.semanticLoopDetection ?? false);
+  const shouldDeduplicateWrite = config.writeDedupEnabled !== false && isMutating;
   const tokens = shouldDetectSemanticLoop ? tokenizePayload(body, req.query) : [];
   const idemKey = headerValue(req.headers, "idempotency-key")?.trim() || undefined;
   let payloadHash = "";
   let violation: Violation | null = protocolViolation;
-  if (isMutating && !violation) {
+  if (shouldDeduplicateWrite && !violation) {
     try { payloadHash = hashWriteRequest(body, req.method, req.fingerprintPath ?? canonicalPath, req.query); }
     catch (error) {
       if (error instanceof JsonNestingError) violation = { reason: "json_nesting_limit_exceeded", status: 400 };
@@ -281,7 +284,7 @@ export async function evaluateRequest(
     }
   }
 
-  if (config.mode !== "enforce" && !violation && isMutating && !mcpLifecycle) {
+  if (config.mode !== "enforce" && !violation && shouldDeduplicateWrite && !mcpLifecycle) {
     const windowSec = config.writeDedupWindowSec ?? 60;
     const since = now - windowSec * 1000;
     const existing = store.checkWrite(principalId, routeKey, payloadHash, since, idemKey);
@@ -302,7 +305,7 @@ export async function evaluateRequest(
       routeKey: lifecycleRateRouteKey,
       rateLimit: lifecycleRateRoute && typeof lifecycleRateRoute.maxPerWindow === "number" ? lifecycleRateRoute.maxPerWindow : undefined,
       rateSinceTs: now - windowSec * 1000, ts: now,
-      payloadHash: (isMutating && !mcpLifecycle) ? payloadHash : undefined,
+      payloadHash: (shouldDeduplicateWrite && !mcpLifecycle) ? payloadHash : undefined,
       writeSinceTs: now - (config.writeDedupWindowSec ?? 60) * 1000,
       idempotencyKey: idemKey
     });
@@ -351,7 +354,7 @@ export async function evaluateRequest(
   const applyState = (): void => {
     if (config.mode !== "enforce") store.addRateHit(principalId, lifecycleRateRouteKey, now);
     if (!mcpLifecycle && shouldDetectSemanticLoop && tokens.length > 0) store.addLoopEvent(principalId, routeKey, tokens, now);
-    if (config.mode !== "enforce" && isMutating && !mcpLifecycle) store.addWrite(principalId, routeKey, payloadHash, now, idemKey);
+    if (config.mode !== "enforce" && shouldDeduplicateWrite && !mcpLifecycle) store.addWrite(principalId, routeKey, payloadHash, now, idemKey);
     if (cost > 0 && config.mode !== "enforce") store.addSpend(principalId, day, cost);
   };
 
@@ -403,6 +406,17 @@ function constantTimeStringEqual(candidate: string | undefined, expected: string
   return timingSafeEqual(candidateBytes, expectedBytes);
 }
 
+function persistInspectionConfig(configPath: string, config: Record<string, unknown>): void {
+  const tempPath = join(dirname(configPath), ".agentguard-config-" + randomUUID() + ".tmp");
+  try {
+    writeFileSync(tempPath, JSON.stringify(config, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+    renameSync(tempPath, configPath);
+  } catch (error) {
+    try { rmSync(tempPath, { force: true }); } catch { /* best-effort temporary-file cleanup */ }
+    throw error;
+  }
+}
+
 function isInspectionAllowed(req: any, config: AgentGuardConfig): boolean {
   const expected = config.inspectionToken;
   if (!expected) return false;
@@ -435,9 +449,115 @@ export async function handleInspectionRequest(
   }
 
   if (pathname === "/__agentguard/health") {
-    json(200, { ok: true, name: "agentguard", version: "1.0.0-rc.3", mode: config.mode, uptimeSec: Math.round(process.uptime()) });
+    json(200, { ok: true, name: "agentguard", version: "1.0.0-rc.3", nodeVersion: process.version, mode: config.mode, uptimeSec: Math.round(process.uptime()) });
     return true;
   }
+
+  if (pathname === "/__agentguard/policy") {
+    if (req.method === "GET") {
+      json(200, { mode: config.mode, defaultPolicy: config.defaultPolicy ?? "allow",
+        loopDetection: { enabled: config.loopDetectionEnabled !== false, threshold: config.similarityThreshold ?? 0.8, windowSeconds: config.windowSec ?? 60, maxSimilarCalls: config.maxSimilarCalls ?? 3 },
+        writeDedup: { enabled: config.writeDedupEnabled !== false, ttlSeconds: config.writeDedupWindowSec ?? 60 },
+        dailyBudgetUsd: config.dailyBudgetUsd ?? null, routes: config.routes ?? [], mcp: config.mcp ?? { enabled: true, paths: ["/mcp"], readOnlyTools: [] } });
+      return true;
+    }
+    if (req.method === "PATCH") {
+      const raw = await readStream(req); let patch: any;
+      try { patch = JSON.parse((raw ?? Buffer.alloc(0)).toString("utf8")); } catch { json(400,{error:"invalid_json"}); return true; }
+      const allowed = ["loopDetection", "writeDedup"];
+      if (!patch || typeof patch !== "object" || Array.isArray(patch) || Object.keys(patch).length === 0 ||
+          Object.keys(patch).some(k => !allowed.includes(k)) ||
+          (patch.loopDetection !== undefined && (!patch.loopDetection || typeof patch.loopDetection !== "object" || Array.isArray(patch.loopDetection) || typeof patch.loopDetection.enabled !== "boolean" || Object.keys(patch.loopDetection).some(k => k !== "enabled"))) ||
+          (patch.writeDedup !== undefined && (!patch.writeDedup || typeof patch.writeDedup !== "object" || Array.isArray(patch.writeDedup) || typeof patch.writeDedup.enabled !== "boolean" || Object.keys(patch.writeDedup).some(k => k !== "enabled")))) {
+        json(400,{error:"invalid_policy_patch",message:"Only loopDetection.enabled and writeDedup.enabled boolean fields are supported."}); return true;
+      }
+      const configPath = process.env.AGENTGUARD_CONFIG_PATH;
+      if (!configPath) { json(503,{error:"config_path_unavailable"}); return true; }
+      try {
+        const current = JSON.parse(readFileSync(configPath,"utf8").replace(/^\uFEFF/,""));
+        if (patch.loopDetection) current.loopDetectionEnabled = patch.loopDetection.enabled;
+        if (patch.writeDedup) current.writeDedupEnabled = patch.writeDedup.enabled;
+        persistInspectionConfig(configPath, current);
+        if (patch.loopDetection) config.loopDetectionEnabled = patch.loopDetection.enabled;
+        if (patch.writeDedup) config.writeDedupEnabled = patch.writeDedup.enabled;
+        json(200,{ok:true,persisted:true,policy:{loopDetection:{enabled:config.loopDetectionEnabled !== false},writeDedup:{enabled:config.writeDedupEnabled !== false}}});
+      } catch(e) { json(500,{error:"policy_persist_failed",message:e instanceof Error?e.message:String(e)}); }
+      return true;
+    }
+    json(405,{error:"method_not_allowed"}); return true;
+  }
+  if (pathname === "/__agentguard/mode" && req.method === "POST") {
+    const raw = await readStream(req); let body:any;
+    try { body=JSON.parse((raw ?? Buffer.alloc(0)).toString("utf8")); } catch { json(400,{error:"invalid_json"}); return true; }
+    if (!body || (body.mode !== "observe" && body.mode !== "enforce") || Object.keys(body).some(k=>k!=="mode")) {
+      json(400,{error:"invalid_mode",message:"mode must be observe or enforce"}); return true;
+    }
+    const configPath=process.env.AGENTGUARD_CONFIG_PATH;
+    if (!configPath) { json(503,{error:"config_path_unavailable"}); return true; }
+    try {
+      const current=JSON.parse(readFileSync(configPath,"utf8").replace(/^\uFEFF/,""));
+      current.mode=body.mode;
+      persistInspectionConfig(configPath, current);
+      config.mode=body.mode;
+      json(200,{ok:true,persisted:true,mode:config.mode});
+    } catch(e) { json(500,{error:"mode_persist_failed",message:e instanceof Error?e.message:String(e)}); }
+    return true;
+  }
+  if (pathname === "/__agentguard/policies/reload" && req.method === "POST") {
+    const configPath = process.env.AGENTGUARD_CONFIG_PATH;
+    if (!configPath) { json(503,{error:"config_path_unavailable"}); return true; }
+    try {
+      const raw = JSON.parse(readFileSync(configPath,"utf8").replace(/^\uFEFF/,""));
+      if (raw.mode === "observe" || raw.mode === "enforce") config.mode = raw.mode;
+      if (typeof raw.loopDetectionEnabled === "boolean") config.loopDetectionEnabled = raw.loopDetectionEnabled;
+      if (typeof raw.writeDedupEnabled === "boolean") config.writeDedupEnabled = raw.writeDedupEnabled;
+      json(200,{ok:true,reloaded:true,mode:config.mode});
+    } catch(e) { json(500,{error:"policy_reload_failed",message:e instanceof Error?e.message:String(e)}); }
+    return true;
+  }
+  if (pathname === "/__agentguard/activity" && req.method === "GET") {
+    const limit = Math.min(1000,Math.max(1,Number(url.searchParams.get("limit") ?? "100") || 100));
+    let events:any[] = store.getEvents(limit);
+    const search = (url.searchParams.get("search") ?? "").toLowerCase();
+    const decision = url.searchParams.get("decision"); const agent = url.searchParams.get("agent"); const route = url.searchParams.get("route");
+    events = events.filter(e => (!search || JSON.stringify(e).toLowerCase().includes(search)) && (!decision || e.verdict === decision) && (!agent || e.agentId.includes(agent)) && (!route || e.path.includes(route)));
+    json(200,{events,total:events.length,nextCursor:null}); return true;
+  }
+  if (pathname.startsWith("/__agentguard/activity/") && pathname !== "/__agentguard/activity/export" && req.method === "GET") {
+    const id = Number(pathname.slice("/__agentguard/activity/".length));
+    if (!Number.isSafeInteger(id) || id < 1) { json(400,{error:"invalid_event_id"}); return true; }
+    const event = store.getEvents(1000).find(e => e.id === id);
+    if (!event) { json(404,{error:"event_not_found"}); return true; }
+    json(200,{event,evidence:[{label:"Reason",value:event.reason},{label:"Identity",value:event.identity},{label:"Route key",value:event.routeKey},{label:"Detail",value:event.detail ?? ""}],request:{id:String(event.id),method:event.method,path:event.path,headers:{},bodyPreview:""}}); return true;
+  }
+  if (pathname === "/__agentguard/usage" && req.method === "GET") {
+    json(200,{range:url.searchParams.get("range") ?? "all",stats:store.getStats(),pricedSavingsAvailable:false}); return true;
+  }
+  if (pathname === "/__agentguard/connections" && req.method === "GET") {
+    json(200,{api:{status:"configured",baseUrl:config.targetUrl},mcp:{status:config.mcp?.enabled === false ? "disabled":"configured",paths:config.mcp?.paths ?? ["/mcp"]}}); return true;
+  }
+  if (pathname === "/__agentguard/connections/diagnostics" && req.method === "POST") {
+    const target = new URL(config.targetUrl); const started = Date.now();
+    try { const response = await fetch(target,{method:"HEAD",signal:AbortSignal.timeout(3000),redirect:"manual"}); json(200,{health:[{name:"Engine inspection",status:"pass",detail:"Authenticated engine inspection endpoint is active."},{name:"Configured upstream",status:response.status < 500 ? "pass":"warn",detail:"Upstream responded HTTP "+response.status+" in "+(Date.now()-started)+"ms."}]}); }
+    catch(e) { json(200,{health:[{name:"Engine inspection",status:"pass",detail:"Authenticated engine inspection endpoint is active."},{name:"Configured upstream",status:"fail",detail:e instanceof Error?e.message:String(e)}]}); }
+    return true;
+  }
+  if (pathname === "/__agentguard/diagnostics/logs" && req.method === "GET") { json(200,{entries:[],note:"The engine does not retain a diagnostics log stream. Runtime process logs remain in the service supervisor."}); return true; }
+  if (pathname === "/__agentguard/activity/export" && req.method === "GET") {
+    let events:any[] = store.getEvents(1000);
+    const search = (url.searchParams.get("search") ?? "").toLowerCase();
+    const decision = url.searchParams.get("decision"); const agent = url.searchParams.get("agent"); const route = url.searchParams.get("route");
+    events = events.filter(e => (!search || JSON.stringify(e).toLowerCase().includes(search)) &&
+      (!decision || e.verdict === decision) && (!agent || e.agentId.includes(agent)) && (!route || e.path.includes(route)));
+    const esc = (v:unknown) => {
+      const value = String(v ?? "");
+      const safe = /^[\s]*[=+@-]/.test(value) ? "'" + value : value;
+      return '"' + safe.replace(/"/g, '""') + '"';
+    };
+    const rows = ["id,ts,agentId,identity,method,path,routeKey,verdict,reason,spendUsd,detail",...events.map(e => [e.id,e.ts,e.agentId,e.identity,e.method,e.path,e.routeKey,e.verdict,e.reason,e.spendUsd,e.detail].map(esc).join(","))];
+    res.statusCode=200; res.setHeader("content-type","text/csv; charset=utf-8"); res.setHeader("content-disposition","attachment; filename=agentguard-activity.csv"); res.end(rows.join("\r\n")); return true;
+  }
+
   if (pathname === "/__agentguard/stats") {
     json(200, store.getStats());
     return true;

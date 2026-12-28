@@ -46,3 +46,9 @@ evidence/runs/*
 /dashboard/src-tauri/target/
 
 /dashboard/src-tauri/gen/schemas/
+
+# Private runtime configuration and generated test reports
+*.runtime.json
+*.local.json
+*.secrets.json
+full-test-results.json

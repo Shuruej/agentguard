@@ -201,6 +201,21 @@ describe("per-route caps & semantic loop detection", () => {
     expect(r3.reason).toBe("semantic_loop_detected");
   });
 
+  it("respects the global loopDetectionEnabled switch", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ loopDetectionEnabled: false, maxSimilarCalls: 2, similarityThreshold: 0.8,
+      routes: [{ path: "/api/gen", method: "POST", maxPerWindow: 1000, semanticLoopDetection: true }] });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    const bodies = [
+      { prompt: "write a blog post about cats and dogs" },
+      { prompt: "write a blog post about cats and dogs please" },
+      { prompt: "write a blog post about cats and dogs today" }
+    ];
+    for (const body of bodies) {
+      expect((await evaluateRequest(makeReq("POST", "/api/gen", { headers, body }), cfg, store)).verdict).toBe("allowed");
+    }
+  });
+
   it("allows legitimate bulk updates with changing record identifiers by default", async () => {
     const store = newStore();
     const cfg = baseConfig({ maxSimilarCalls: 3, similarityThreshold: 0.8, routes: [{ path: "/api/bulk", method: "POST", maxPerWindow: 1000 }] });
@@ -244,6 +259,16 @@ describe("duplicate write & MCP handling", () => {
     expect(conflict.reason).toBe("idempotency_key_conflict");
     const randomKey = await evaluateRequest(makeReq("POST", "/api/write", { headers: { "x-api-key": VERIFIED_KEY, "idempotency-key": "random-new-key" }, body }), cfg, store);
     expect(randomKey.status).toBe(409);
+  });
+
+  it("respects the global writeDedupEnabled switch", async () => {
+    const store = newStore();
+    const cfg = baseConfig({ writeDedupEnabled: false,
+      routes: [{ path: "/api/write", method: "POST", maxPerWindow: 1000 }] });
+    const headers = { "x-api-key": VERIFIED_KEY };
+    const body = { item: "widget", quantity: 1 };
+    expect((await evaluateRequest(makeReq("POST", "/api/write", { headers, body }), cfg, store)).verdict).toBe("allowed");
+    expect((await evaluateRequest(makeReq("POST", "/api/write", { headers, body }), cfg, store)).verdict).toBe("allowed");
   });
 
   it("does not semantic-loop block allowlisted read-only MCP tools with varied arguments", async () => {

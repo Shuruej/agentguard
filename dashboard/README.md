@@ -1,68 +1,83 @@
 # AgentGuard Desktop
 
-An optional local desktop companion for the AgentGuard Node.js/TypeScript engine.
+AgentGuard Desktop is an optional local control and inspection surface for the AgentGuard Node.js engine. It is not the enforcement engine.
 
-## What it does
+## Connected functionality
 
-- Connects to an already-running AgentGuard instance.
-- Reads the authenticated `/__agentguard/health`, `/__agentguard/stats` and `/__agentguard/events?limit=50` endpoints.
-- Displays retained-window request totals, enforcement mode, recent audit events and block reasons.
-- Persists only the local engine URL and polling interval in the operating-system user's app config directory.
-- Keeps the inspection token in application memory only. It is not written to settings or logs.
+- Overview: live engine health, retained audit counters, enforcement mode and recent events.
+- Activity: server-side search and decision filtering, event evidence, and filtered CSV export.
+- Policies: observe/enforce mode plus loop-detection and write-deduplication enable switches. Route policies are displayed read-only.
+- Connections: configured HTTP API and HTTP MCP endpoints, plus an explicit upstream diagnostics probe.
+- Usage: all-time audit counters for blocked, would-block, duplicate-write and loop events.
+- Settings: local loopback engine URL and optional in-memory inspection-token replacement.
 
-## What it does not do
+The dashboard refreshes its snapshot every 10 seconds while visible. It does not probe the configured upstream on each refresh; upstream probing happens only when Diagnostics is explicitly run.
 
-- It does not start, stop, or configure the AgentGuard engine.
-- It does not implement policy decisions or write to the engine database.
-- It does not change observe/enforce mode or any route policy.
-- It does not expose a network listener or connect to remote hosts.
-- It does not provide an all-time audit history. The engine's event endpoint is bounded by its retention policy and the dashboard requests only the latest 50 events.
+## Explicit capability boundaries
 
-The existing Node.js/TypeScript engine remains the sole enforcement authority. The CLI works independently and does not require this dashboard.
+This build does not implement automatic API/OpenAPI discovery, MCP server/tool enumeration, arbitrary route/rate/budget authoring, historical time-series analytics, per-agent cost attribution, or retained diagnostics logs. The UI labels these as unavailable instead of presenting fabricated values. Automatic policy discovery remains a separate optional beta capability and is not enabled by this desktop build.
+
+The engine remains the sole enforcement authority. The desktop application only calls authenticated local inspection endpoints and selected policy/mode control endpoints. It does not intercept traffic itself.
+
+## Security model
+
+- Engine URLs must be literal loopback IPs (127.0.0.1 or ::1) using HTTP or HTTPS. DNS names, remote hosts, credentials, URL paths, query strings and fragments are rejected.
+- The inspection token is sent only in the x-agentguard-token header to the validated loopback engine.
+- The token is held in process memory and is never written to desktop settings.
+- The saved engine URL and display settings live in the OS user app-config directory.
+- The frontend uses a restrictive Tauri Content Security Policy, no inline JavaScript, and no third-party CDN/font dependency.
+- The frontend does not make direct network requests. Rust performs the loopback HTTP calls.
+
+Keep the engine inspection endpoint private. Do not publish it through a public reverse proxy or expose the inspection token in logs, shell history, screenshots or support bundles.
 
 ## Requirements
 
-- Node.js 22.13+
-- Rust 1.97 or newer
-- Tauri 2 prerequisites for your operating system
-- A running local AgentGuard instance with `inspectionToken` configured
+For the engine:
+- Node.js 22.13.0 or newer.
+- A configured AgentGuard instance with an inspection token.
+- The engine must listen on a loopback interface for desktop use.
 
-## Development
+For the packaged desktop app:
+- Windows 10/11 with Microsoft Edge WebView2 Runtime.
+- The MSI installs the desktop companion only. The Node.js engine is installed and run separately.
 
-From this directory:
+For building from source:
+- Node.js 22.13.0 or newer.
+- Rust toolchain and Tauri 2 Windows prerequisites (including WebView2 and WiX for MSI bundling).
 
-```powershell
-npm install
-npm run tauri dev
-```
+## Build
 
-Production frontend build:
+From the repository root:
 
-```powershell
-npm run build
-```
+    npm ci
+    npm run build
+    npm test
+    npm audit
 
-Rust checks:
+Then build the desktop MSI:
 
-```powershell
-cd src-tauri
-cargo check
-cargo test
-```
+    cd dashboard
+    npm ci
+    npm run build
+    cd src-tauri
+    cargo test
+    cd ..
+    npm run tauri -- build --bundles msi
 
-## Connect
+The release installer is written under dashboard/src-tauri/target/release/bundle/msi/.
 
-1. Start AgentGuard with its normal CLI and config.
-2. Open AgentGuard Desktop.
-3. Enter the local listener URL, normally `http://127.0.0.1:8080`.
-4. Paste the `inspectionToken` value from the AgentGuard config.
-5. Select Connect.
+A repeatable combined build is available at dashboard/Build-Production.ps1. It runs the engine checks, dashboard build, Rust tests and Tauri MSI packaging.
 
-The dashboard accepts loopback URLs only. The inspection token is sent only as `x-agentguard-token` to the local inspection endpoints. A 401 is shown separately from an unavailable engine.
+## Run locally
 
-## Security notes
+1. Copy agentguard.config.example.json to a private local config file such as agentguard.runtime.json.
+2. Set a strong random inspectionToken and confirm the listener uses a local port.
+3. Start the engine with node dist/cli.js start --config agentguard.runtime.json.
+4. Launch AgentGuard Desktop and connect to http://127.0.0.1:<listenPort>.
+5. Paste the inspection token. It is not saved and must be re-entered after restarting the app.
 
-- Keep the AgentGuard inspection endpoint private; do not expose it through a public edge proxy.
-- The dashboard intentionally uses read-only inspection endpoints.
-- The token is not persisted. Re-enter it after restarting the desktop app.
-- Do not place credentials in the engine URL.
+For this repository's Windows development setup, dashboard/Run-AgentGuard.ps1 starts the configured local engine if necessary and opens the release desktop executable. It reads the ignored local agentguard.runtime.json; never commit that file.
+
+## Verification status
+
+The desktop build is a release-candidate artifact, not a stable security certification. Independent Gemini/Claude review, cross-platform CI for this exact candidate, deployment-specific egress validation and final stable-release integrity steps remain separate gates. See the repository-level RELEASE_CHECKLIST.md and RELEASE_EVIDENCE.md.

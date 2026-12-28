@@ -41,6 +41,8 @@ export interface AgentGuardConfig {
   maxSimilarCalls?: number;
   similarityThreshold?: number;
   writeDedupWindowSec?: number;
+  loopDetectionEnabled?: boolean;
+  writeDedupEnabled?: boolean;
   routes?: RouteConfig[];
   mcp?: { enabled?: boolean; paths?: string[]; readOnlyTools?: string[] };
   webhookAllowedOrigins?: string[];
@@ -66,6 +68,8 @@ export function defaultConfig(): AgentGuardConfig {
     maxSimilarCalls: 3,
     similarityThreshold: 0.8,
     writeDedupWindowSec: 60,
+    loopDetectionEnabled: true,
+    writeDedupEnabled: true,
     routes: [],
     mcp: { enabled: true, paths: ["/mcp"], readOnlyTools: [] },
     webhookAllowedOrigins: [],
@@ -90,7 +94,7 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
   if (!isRecord(raw)) throw new Error("config must be a JSON object");
   const r = raw;
   const errors: string[] = [];
-  rejectUnknownKeys(r, ["mode","targetUrl","defaultPolicy","listenPort","listenHost","verifiedKeys","requireVerifiedKeys","agentIdHeader","dailyBudgetUsd","windowSec","maxSimilarCalls","similarityThreshold","writeDedupWindowSec","routes","mcp","webhookAllowedOrigins","inspectionToken","dbPath","upstreamTimeoutMs","requestBodyIdleTimeoutMs","requestBodyTimeoutMs"], "", errors);
+  rejectUnknownKeys(r, ["mode","targetUrl","defaultPolicy","listenPort","listenHost","verifiedKeys","requireVerifiedKeys","agentIdHeader","dailyBudgetUsd","windowSec","maxSimilarCalls","similarityThreshold","writeDedupWindowSec","loopDetectionEnabled","writeDedupEnabled","routes","mcp","webhookAllowedOrigins","inspectionToken","dbPath","upstreamTimeoutMs","requestBodyIdleTimeoutMs","requestBodyTimeoutMs"], "", errors);
 
   const mode = r.mode;
   if (r.defaultPolicy !== undefined && r.defaultPolicy !== "allow" && r.defaultPolicy !== "deny") errors.push('defaultPolicy must be "allow" or "deny"');
@@ -130,6 +134,8 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
   checkNumber("similarityThreshold", Number.EPSILON, 1);
   checkNumber("writeDedupWindowSec", 1, 86400);
   if (r.writeDedupWindowSec !== undefined && !Number.isInteger(r.writeDedupWindowSec)) errors.push("writeDedupWindowSec must be an integer");
+  if (r.loopDetectionEnabled !== undefined && typeof r.loopDetectionEnabled !== "boolean") errors.push("loopDetectionEnabled must be a boolean");
+  if (r.writeDedupEnabled !== undefined && typeof r.writeDedupEnabled !== "boolean") errors.push("writeDedupEnabled must be a boolean");
   checkNumber("upstreamTimeoutMs", 1, 3600000);
   if (r.upstreamTimeoutMs !== undefined && !Number.isInteger(r.upstreamTimeoutMs)) errors.push("upstreamTimeoutMs must be an integer");
   checkNumber("requestBodyIdleTimeoutMs", 100, 300000);
@@ -316,6 +322,8 @@ export function validateConfig(raw: unknown): AgentGuardConfig {
     maxSimilarCalls: typeof r.maxSimilarCalls === "number" ? r.maxSimilarCalls : 3,
     similarityThreshold: typeof r.similarityThreshold === "number" ? r.similarityThreshold : 0.8,
     writeDedupWindowSec: typeof r.writeDedupWindowSec === "number" ? r.writeDedupWindowSec : 60,
+    loopDetectionEnabled: r.loopDetectionEnabled !== false,
+    writeDedupEnabled: r.writeDedupEnabled !== false,
     routes,
     mcp: { enabled: mcpEnabled, paths: mcpPaths, readOnlyTools: mcpReadOnlyTools },
     webhookAllowedOrigins,

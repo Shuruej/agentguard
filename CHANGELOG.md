@@ -1,3 +1,16 @@
+## [1.0.0-rc.3] - 2026-12-28
+
+### Added
+- Optional Windows Tauri desktop companion integrated into the repository, with authenticated local engine inspection, policy/mode controls, activity filtering/details and CSV export.
+- Global loopDetectionEnabled and writeDedupEnabled configuration switches, defaulting to enabled.
+- Regression coverage for disabling each guard independently, strict inspection payload validation and spreadsheet-safe CSV export.
+
+### Security and correctness
+- Desktop Rust bridge rejects DNS/remote engine URLs and only sends inspection tokens to literal loopback IPs.
+- Desktop settings persist non-secret values only; the inspection token remains in memory and candidate settings are verified against AgentGuard health before saving.
+- Inspection configuration writes use unique temporary files; CSV export neutralizes spreadsheet formula prefixes.
+- Dashboard metrics explicitly label unsupported historical, discovery and attribution data instead of displaying fabricated values.
+
 # Changelog
 
 All notable AgentGuard changes are recorded here. This project is currently in release-candidate development; no stable `1.0.0` release has been published.

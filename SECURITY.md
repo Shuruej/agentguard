@@ -32,3 +32,7 @@ MCP protocol retrieval/discovery methods such as `resources/read`, `resources/te
 ## Supported versions
 
 Until a stable release is published, test against the latest release-candidate branch. No stable-version support or response-time commitment is promised yet.
+
+## Desktop companion boundary
+
+The optional desktop app is an inspection/control client, not an enforcement boundary. It must connect only to a literal loopback IP, sends the inspection token only in the authenticated header, and never stores that token in its settings file. Do not expose the engine inspection API through a public ingress or reverse proxy. The engine remains the only enforcement authority; deployment egress controls are still required to prevent direct-call bypasses.

@@ -123,6 +123,13 @@ This flag is only applied to non-MCP routes.
 }
 ```
 
+### Global loop and duplicate-write switches
+
+- loopDetectionEnabled (boolean, default true): globally enables/disables semantic-loop detection for routes that opt in with semanticLoopDetection: true.
+- writeDedupEnabled (boolean, default true): globally enables/disables duplicate-write reservations. Disabling it does not disable authentication, route policy, budgets, rate limits, or request validation.
+
+These switches are exposed by the authenticated local desktop inspection API. Keep them enabled unless you have a specific, tested reason to change them.
+
 ### MCP, storage and operations
 
 | Setting | Default when omitted | Purpose |

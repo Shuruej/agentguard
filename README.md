@@ -238,6 +238,18 @@ If you build MCP servers or agent-driven APIs, please try AgentGuard against a l
 
 Please include your Node.js version, operating system, minimal configuration, reproduction steps, and redacted logs. Never include API keys, tokens, customer data, or production secrets. See [Contributing](CONTRIBUTING.md) for the test workflow and [Security Policy](SECURITY.md) for private vulnerability reporting.
 
+## Optional desktop companion
+
+A Windows Tauri desktop console is available under dashboard/README.md. Coding agents should follow IF YOU ARE A AI AGENT.md before integrating routes or MCP tools. It connects to the local Node.js engine through authenticated loopback inspection endpoints. It can change observe/enforce mode, toggle the global loop and write-dedup guards, inspect filtered audit events, export CSV, and run explicit upstream diagnostics.
+
+The desktop app is not the enforcement engine and does not intercept traffic. It intentionally does not claim automatic OpenAPI/MCP discovery, arbitrary route-policy authoring, historical analytics or per-agent cost attribution. See dashboard/IPC_CONTRACT.md and its security model before connecting it to an engine.
+
+Build the Windows release candidate with:
+
+    powershell -ExecutionPolicy Bypass -File dashboard/Build-Production.ps1
+
+The MSI installs the desktop companion only. The Node.js engine remains a separately installed/running service.
+
 ## License
 
 MIT

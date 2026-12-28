@@ -25,5 +25,7 @@
   "dbPath": "./agentguard.db",
   "upstreamTimeoutMs": 120000,
   "defaultPolicy": "deny",
-  "webhookAllowedOrigins": []
+  "webhookAllowedOrigins": [],
+  "loopDetectionEnabled": true,
+  "writeDedupEnabled": true
 }

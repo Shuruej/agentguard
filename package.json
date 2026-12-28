@@ -36,7 +36,8 @@
     "SECURITY.md",
     "LICENSE",
     "agentguard.config.example.json",
-    "deploy/Caddyfile.example"
+    "deploy/Caddyfile.example",
+    "IF YOU ARE A AI AGENT.md"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",

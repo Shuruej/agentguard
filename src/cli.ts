@@ -271,6 +271,7 @@ async function main(): Promise<void> {
   if (cmd === "start") {
     const configPath = resolve(flags.config ?? "agentguard.config.json");
     const config = loadConfig(configPath);
+    process.env.AGENTGUARD_CONFIG_PATH = configPath;
     const dbPath = config.dbPath ?? "./agentguard.db";
     const store = createSqliteStore(dbPath);
     const proxy = createProxyServer(config, store);
