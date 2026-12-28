@@ -831,10 +831,19 @@
     }
   }
 
-  function navigate(screen) {
+  function navigate(screen, focusSearch = false) {
     state.screen = screen;
     renderAll();
-    if (state.backend.available && screen === 'activity') refreshActivity().catch((err) => toast(String(err), 'coral'));
+    if (state.backend.available && screen === 'activity') {
+      const focusActivitySearch = () => {
+        if (!focusSearch || state.screen !== 'activity') return;
+        const input = $('#actSearch');
+        if (input) input.focus();
+      };
+      refreshActivity()
+        .then(focusActivitySearch)
+        .catch((err) => { toast(String(err), 'coral'); focusActivitySearch(); });
+    }
     if (state.backend.available && screen === 'settings') {
       api.getSettings().then((settings) => {
         DATA.settings = settings;
@@ -916,7 +925,7 @@
     if (!act) return;
     const a = act.dataset.action;
     if (a === 'dismiss-banner') { state.previewBanner = false; renderAll(); }
-    else if (a === 'quick-search') { navigate('activity'); const i = $('#actSearch'); if (i) i.focus(); }
+    else if (a === 'quick-search') { navigate('activity', true); }
     else if (a === 'refresh') { await bootstrap(); toast('Refreshed', state.backend.available ? 'lime' : ''); }
     else if (a === 'retry') { await bootstrap(); }
     else if (a === 'diagnostics') {
@@ -997,7 +1006,7 @@
         document.body.classList.remove('no-scroll');
       }
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); navigate('activity'); const i = $('#actSearch'); if (i) i.focus(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); navigate('activity', true); }
   });
 
   async function bootstrap() {

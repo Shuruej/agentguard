@@ -613,6 +613,9 @@ pre.code{
   .bento-4,.mode-grid,.detail-grid{grid-template-columns:1fr}
   .breakdown-top,.breakdown-bars{grid-template-columns:1fr}
   .status-pill.hide-sm{display:none}
+  .toolbar .segmented{max-width:100%;min-width:0;overflow-x:auto;scrollbar-width:none}
+  .toolbar .segmented::-webkit-scrollbar{display:none}
+  .toolbar .segmented button{flex:0 0 auto;padding-inline:10px}
 }
 @media(prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.001ms!important;transition-duration:.001ms!important}
