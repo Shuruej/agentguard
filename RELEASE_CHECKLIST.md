@@ -1,4 +1,4 @@
-﻿# AgentGuard 1.0.0 release gate
+# AgentGuard 1.0.0 release gate
 
 ## Current candidate
 
@@ -7,7 +7,7 @@
 - Dashboard QA fix commit: 27ce4efea8ca93ba631551e5deae871a73e03f9a
 - Engine package: 1.0.0-rc.3
 - Windows desktop MSI: 1.0.0-1 (numeric MSI-compatible prerelease)
-- Candidate state: locally built and live-tested; ready for independent Gemini/Claude verification.
+- Candidate state: locally built and live-tested; exact-commit CI and CodeQL passed; independent Gemini/Claude review and deployment-specific gates remain.
 - This is not a stable 1.0.0 release.
 
 ## Completed locally
@@ -27,15 +27,18 @@
 - [x] Quick-search focus and mobile Activity filter overflow defects fixed, MSI rebuilt and retested.
 - [x] Current source committed; working tree clean.
 
+## Completed exact-commit remote verification
+
+- [x] Exact-commit cross-platform CI: 10/10 jobs passed; CodeQL: 2/2 analyses passed (GitHub runs 52278283103 and 52278283031).
+- [x] Exact-commit authenticated Toxiproxy fault injection, TLS/HTTP/2 edge, k6 load and short soak checks passed in GitHub Actions run 52278283103.
+
 Evidence and exact artifact hashes: RELEASE_EVIDENCE.md. Reviewer instructions: REVIEWER_BRIEF.md.
 
 ## Remaining release gates
 
-
 - [ ] Gemini independent security/code review.
 - [ ] Claude independent test run and adversarial review.
-- [ ] Cross-platform CI and CodeQL for this exact commit.
-- [ ] Network-fault, TLS/HTTP2, load and soak verification for this exact commit.
+
 - [ ] Clean Windows install/uninstall test in a disposable VM.
 - [ ] Deployment-specific egress controls proving agents cannot bypass the proxy.
 - [ ] Configure real routes and verified agent credentials; review doctor warnings before enforce mode.

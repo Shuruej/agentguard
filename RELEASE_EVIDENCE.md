@@ -122,7 +122,7 @@ The temporary upstream was a local test server, not a production service. No rea
 
 ## Still pending
 
-Independent Gemini and Claude review, exact-commit cross-platform CI/CodeQL, current-commit network-fault/TLS/HTTP2/load/soak testing, clean Windows VM install/uninstall, deployment-specific egress enforcement, and stable-release signing/SBOM/provenance remain open. This candidate is ready for those verification passes, not for a stable release.
+Independent Gemini and Claude review, clean Windows VM install/uninstall, deployment-specific egress enforcement, real route and verified-agent configuration review, and stable-release signing/SBOM/provenance remain open. Exact-commit cross-platform CI, CodeQL, network-fault injection, TLS/HTTP2, load and soak gates passed in GitHub Actions runs 52278283103 and 52278283031. This candidate remains a release candidate, not stable 1.0.0.
 
 ---
 
@@ -255,3 +255,19 @@ These figures are regression measurements for this synthetic setup, not a capaci
 ## Release decision
 
 Do not tag or publish stable `v1.0.0` until all release-blocking items in `RELEASE_CHECKLIST.md` are either passed with evidence or explicitly accepted as documented limitations by the maintainer. The current candidate has substantial positive evidence, but it is not yet an independent security PASS or a complete production-readiness verdict.
+
+
+## Exact-commit CI and CodeQL verification — 2026-12-28
+
+Tested source commit: `f02cb844bcedf6149663464f655d584d774233d1` on `hardening/rc3-high-fix`.
+
+- GitHub Actions AgentGuard CI run `52278283103`: completed successfully, 10/10 jobs.
+- Cross-platform matrix: Node 22.13.0 and 24.x on Ubuntu, Windows and macOS Intel; all six jobs passed build, automated tests, official MCP SDK integration, HTTPS upstream TLS and dependency audits.
+- TLS edge job: Caddy TLS edge, HTTP/2 and HTTP/1.1 ALPN, inspection-path isolation; passed.
+- Network fault injection: authenticated Toxiproxy integration; passed.
+- k6 read/write load profile; passed.
+- Short concurrent soak; passed.
+- GitHub CodeQL run `52278283031`: completed successfully, 2/2 analyses (JavaScript/TypeScript and GitHub Actions).
+- Run links: https://github.com/Shuruej/agentguard/actions/runs/52278283103 and https://github.com/Shuruej/agentguard/actions/runs/52278283031.
+
+Additional local rerun on Windows, Node.js v24.15.0: engine test suite 149/149 across 13 files; TypeScript build; engine and dashboard npm audits (0 vulnerabilities each); dashboard production build; Rust fmt check; Rust clippy with warnings denied; Rust tests 3/3; official MCP SDK E2E; HTTPS upstream smoke against https://example.com/ (HTTP 200, TLS verified). The local standalone edge/Toxiproxy commands were not run because this workstation has no configured public edge URL or authenticated Toxiproxy endpoint; the isolated equivalent checks passed in the exact-commit GitHub CI run above.
