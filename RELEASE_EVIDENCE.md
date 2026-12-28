@@ -1,3 +1,114 @@
+﻿# Current release-candidate evidence â€” 2026-12-28
+
+## Source identity
+
+- Branch: hardening/rc3-high-fix
+- Commit: 489d54ecece58828f00efde800c6c9f8349f9531
+- Working tree after commit: clean
+- Host: Windows 10 Pro, build 19045, x64
+- Node.js: v24.15.0
+- npm: 11.19.0
+- Rust: 1.101.0
+- Engine package version: 1.0.0-rc.3
+- Desktop Tauri/MSI version: 1.0.0-1. Windows Installer requires a numeric prerelease identifier; this remains a release candidate, not stable 1.0.0.
+
+## Automated verification
+
+| Check | Result |
+|---|---|
+| Engine TypeScript production build | PASS |
+| Engine test suite | 149 passed, 0 failed, 13 test files |
+| Engine npm audit | 0 vulnerabilities |
+| Desktop npm audit | 0 vulnerabilities |
+| npm pack dry-run | PASS, 24 files, 58.5 kB tarball, 219.8 kB unpacked |
+| Clean package install smoke | PASS |
+| better-sqlite3 in-memory create/write/read | PASS |
+| Packaged CLI help | PASS |
+| AgentGuard doctor with a temporary local HTTP upstream | 9 passed, 0 failed, 5 warnings |
+| Vite production build | PASS, JS 46.33 kB / 14.78 kB gzip; CSS 26.81 kB / 6.14 kB gzip |
+| Rust formatting check | PASS |
+| Rust clippy, all targets, warnings denied | PASS |
+| Rust tests | 3 passed, 0 failed |
+| Tauri optimized release build | PASS |
+| Windows x64 MSI administrative extraction | PASS |
+
+npm 11.19.0 emitted an install-script approval notice for better-sqlite3/esbuild during clean installs. The package smoke verified that the SQLite native runtime was available and functional in this environment. Reviewers should account for npm's install-script approval policy when reproducing.
+
+## Doctor warnings
+
+The doctor run used the repository's private local runtime config and a temporary local upstream. It reported 9 passes, 0 failures and these 5 warnings:
+
+1. No validation webhook configured.
+2. Observe mode is active; ordinary policy violations are recorded as would-block.
+3. No explicit routes are configured and defaultPolicy is deny. In enforce mode, requests remain blocked until the real application routes are configured.
+4. No verified API keys are configured, so agent identity is not verified by configured keys.
+5. Doctor cannot prove that OS/container/network controls prevent direct-network, shell, filesystem, browser, database or non-HTTP MCP bypasses.
+
+These are real configuration/deployment limitations, not warnings to suppress. Do not enable enforce mode for a real integration until its routes and verified identities have been configured and reviewed.
+
+## Desktop MSI artifact
+
+- File: dashboard/src-tauri/target/release/bundle/msi/AgentGuard_1.0.0-1_x64_en-US.msi
+- Size: 4,198,400 bytes
+- SHA256: FF0695BA875D74B1F9EFDE0CFC954B17F3833873D18107F37F4D938B69A3EB24
+- Extracted executable size: 11,892,224 bytes
+- Extracted executable SHA256: 561779CB7F03D2CD55FB1023CA6E19EAD0467B871232E55C717CD001F3D73628
+
+The MSI was administratively extracted and its executable launched through Run-AgentGuard.ps1. A full install/uninstall cycle on a clean Windows VM has not been performed.
+
+## npm engine package
+
+- File: agentguard-1.0.0-rc.3.tgz
+- npm pack: 24 files, 58.5 kB compressed, 219.8 kB unpacked.
+- Includes IF YOU ARE A AI AGENT.md.
+- Installed in a clean temporary project.
+- CLI help executed successfully.
+- better-sqlite3 in-memory query returned the expected value.
+- Doctor completed with 9 pass, 0 fail and 5 warnings.
+
+## Live integration checks
+
+The packaged Tauri app was launched against the local Node engine through the repository launcher. The following were exercised against the live engine:
+
+- Authenticated health, stats, policy, activity and connections endpoints.
+- Unauthenticated inspection request rejected with HTTP 401.
+- Invalid mode and policy mutation payloads rejected.
+- Observe/enforce mode changed and restored; config persistence verified.
+- Loop-detection and write-dedup switches changed independently and restored to enabled.
+- Frontend-to-Rust Tauri IPC confirmed active; dashboard displayed live engine state.
+- Activity server-side search for MCP events returned 5 matching rows.
+- Event detail drawer fetched the event and displayed decision evidence.
+- Filtered CSV export produced a header plus 5 matching rows; no nonmatching routes leaked.
+- Settings test and save succeeded; persisted settings did not contain the inspection token.
+- Diagnostics returned â€œAll diagnostics passedâ€ with a temporary local upstream, and correctly reported one failing check when that upstream was stopped.
+- Diagnostics log view reported that the engine does not retain a diagnostics log stream instead of fabricating entries.
+- Usage and overview views explicitly labelled historical time-series and per-agent attribution as unavailable.
+- MCP tab explicitly labelled automatic tool discovery as unavailable.
+
+The temporary upstream was a local test server, not a production service. No real customer API or production MCP server was connected.
+
+## Known scope boundaries
+
+- Automatic API/OpenAPI and MCP tool discovery is not implemented in this desktop build. Discovery remains an optional beta capability and is not enabled by default.
+- Desktop policy authoring is limited to observe/enforce mode and the two global guard switches. Route policies are displayed read-only.
+- Historical analytics, per-agent cost attribution and retained diagnostics logs are not available.
+- The MSI installs the desktop companion only; the Node.js engine is separately installed and operated.
+- AgentGuard only protects calls routed through its proxy. Host/container/network egress controls are needed to prevent direct-call bypass.
+
+## Still pending
+
+Independent Gemini and Claude review, exact-commit cross-platform CI/CodeQL, current-commit network-fault/TLS/HTTP2/load/soak testing, clean Windows VM install/uninstall, deployment-specific egress enforcement, and stable-release signing/SBOM/provenance remain open. This candidate is ready for those verification passes, not for a stable release.
+
+---
+
+## Historical previous-candidate evidence
+
+The records below were produced for earlier engine-only candidates. They are retained for traceability and do not replace the current-candidate checks above.
+
+---
+
+## Historical previous-candidate evidence
+
 # AgentGuard v1.0.0 release evidence
 
 Last updated: 2026-12-26
@@ -21,7 +132,7 @@ This file records evidence for the current release candidate. It is not a produc
 | Short CI soak | Run `51980312712`, Ubuntu 26.04 / Node 24: 63,606 requests, 0 failures, 8 workers, 90.008 seconds incl. 60-second idle/GC drain, RSS growth 8 MiB / 128 MiB limit, request p95 4.59 ms, health p95 9.46 ms. | Pass |
 | Local extended soak | Windows, exact source candidate `fe0b1eb`: 199,956 requests, 8 workers, 660.041 seconds incl. 60-second idle/GC drain, 0 failures, RSS growth 109 MiB / 128 MiB limit | Pass |
 | Package integrity | Packed current candidate (23 files, 52.3 kB), installed tarball into a clean temporary npm project, imported `agentguard`, `/proxy`, `/store`, `/config`, opened/closed an in-memory SQLite store and ran CLI `--help` | Pass (npm emitted an allowScripts warning for `better-sqlite3`; runtime native-store smoke passed) |
-| Cross-platform CI | Run `51980312712` on branch head `c7f823b32f0e54f98507ea4a9c5d811d05f0224e`, including exact candidate code/test commit `bb1042546267c831505f92ea175205cbe58182d7`: all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs passed. Toxiproxy, Caddy TLS edge, k6 and short soak also passed. The prior docs-only run `51979186036` exposed a timing race in the aggregate-buffer test on Node 22 macOS; deterministic follow-up `bb10425` resolved it. | Pass, 6/6 matrix + supporting jobs |
+| Cross-platform CI | Run `51980312712` on branch head `c7f823b32f0e54f98507ea4a9c5d811d05f0224e`, including exact candidate code/test commit `bb1042546267c831505f92ea175205cbe58182d7`: all six Node 22.13/24 Ã— Ubuntu/Windows/macOS 15 Intel jobs passed. Toxiproxy, Caddy TLS edge, k6 and short soak also passed. The prior docs-only run `51979186036` exposed a timing race in the aggregate-buffer test on Node 22 macOS; deterministic follow-up `bb10425` resolved it. | Pass, 6/6 matrix + supporting jobs |
 | CodeQL | JavaScript/TypeScript and GitHub Actions analysis, run `51980312828` on branch head `c7f823b32f0e54f98507ea4a9c5d811d05f0224e`, including exact candidate `bb1042546267c831505f92ea175205cbe58182d7` | Pass |
 
 ## Load and soak measurements
@@ -100,7 +211,7 @@ These figures are regression measurements for this synthetic setup, not a capaci
 
 ## Remaining release blockers or explicit limitations
 
-- [x] **Cross-platform CI:** run `51980312712` on candidate tree `c7f823b` (including exact code/test commit `bb10425`) passed all six Node 22.13/24 × Ubuntu/Windows/macOS 15 Intel jobs, plus Toxiproxy, Caddy TLS, k6 and short soak. Apple Silicon macOS remains outside the matrix.
+- [x] **Cross-platform CI:** run `51980312712` on candidate tree `c7f823b` (including exact code/test commit `bb10425`) passed all six Node 22.13/24 Ã— Ubuntu/Windows/macOS 15 Intel jobs, plus Toxiproxy, Caddy TLS, k6 and short soak. Apple Silicon macOS remains outside the matrix.
 - [x] **CodeQL:** current candidate analysis `51980312828` passed on candidate tree `c7f823b`.
 - [x] **Security alerts:** code-scanning alerts queried after run `51980312828`; zero open alerts returned.
 - [x] **Current local verification:** build, 136/136 tests across 10 files, official MCP SDK E2E, `npm audit` and `npm audit --omit=dev` all pass on Windows/Node 24.15.0. The full suite was rerun after the final deterministic test-only change in `bb10425`.
