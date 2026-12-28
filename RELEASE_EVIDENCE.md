@@ -1,9 +1,10 @@
-﻿# Current release-candidate evidence â€” 2026-12-28
+# Current release-candidate evidence â€” 2026-12-28
 
 ## Source identity
 
 - Branch: hardening/rc3-high-fix
-- Source implementation commit: 489d54ecece58828f00efde800c6c9f8349f9531
+- Engine/source implementation commit: 489d54ecece58828f00efde800c6c9f8349f9531
+- Dashboard QA fix commit: 27ce4efea8ca93ba631551e5deae871a73e03f9a
 - Working tree after each commit: clean
 - Host: Windows 10 Pro, build 19045, x64
 - Node.js: v24.15.0
@@ -25,7 +26,7 @@
 | better-sqlite3 in-memory create/write/read | PASS |
 | Packaged CLI help | PASS |
 | AgentGuard doctor with a temporary local HTTP upstream | 9 passed, 0 failed, 5 warnings |
-| Vite production build | PASS, JS 46.33 kB / 14.78 kB gzip; CSS 26.81 kB / 6.14 kB gzip |
+| Vite production build | PASS, JS 46.36 kB / 14.80 kB gzip; CSS 27.01 kB / 6.19 kB gzip |
 | Rust formatting check | PASS |
 | Rust clippy, all targets, warnings denied | PASS |
 | Rust tests | 3 passed, 0 failed |
@@ -50,10 +51,10 @@ These are real configuration/deployment limitations, not warnings to suppress. D
 
 - File: dashboard/src-tauri/target/release/bundle/msi/AgentGuard_1.0.0-1_x64_en-US.msi
 - Size: 4,198,400 bytes
-- SHA256: FF0695BA875D74B1F9EFDE0CFC954B17F3833873D18107F37F4D938B69A3EB24
+- SHA256: 59599820F273510BBF0AEF2D47AE73FCF8D385D6CCF14B234C98B18AA062883B
 - Packaged in: D:\AGENTGUARD\release-candidate-2026-12-28\AgentGuard_1.0.0-1_x64_en-US.msi
 - Extracted executable size: 11,892,224 bytes
-- Extracted executable SHA256: 561779CB7F03D2CD55FB1023CA6E19EAD0467B871232E55C717CD001F3D73628
+- Extracted executable SHA256: D4DEAECA70D98F867CD2E9556C2096179DEEB493FA297DE94F54790738B8FD93
 
 The MSI was administratively extracted and its executable launched through Run-AgentGuard.ps1. A full install/uninstall cycle on a clean Windows VM has not been performed.
 
@@ -86,6 +87,20 @@ The packaged Tauri app was launched against the local Node engine through the re
 - Diagnostics log view reported that the engine does not retain a diagnostics log stream instead of fabricating entries.
 - Usage and overview views explicitly labelled historical time-series and per-agent attribution as unavailable.
 - MCP tab explicitly labelled automatic tool discovery as unavailable.
+
+## Dashboard interactive QA
+
+The rebuilt MSI was administratively extracted and the extracted Windows x64 application was launched with the production launcher. Its live Tauri WebView was exercised through browser automation.
+
+- Main interactive QA: 44/44 assertions passed.
+- Additional button, dialog and keyboard QA: 15/15 assertions passed.
+- Responsive layout: 36/36 assertions passed across all six screens at 1440, 1120, 860, 560, 390 and 320 CSS pixels.
+- Total: 95/95 assertions passed, 0 failed.
+- Covered navigation, top-bar actions, quick search, Ctrl+K, activity search/filters, event details, CSV export, policy reload, observe/enforce confirmation, both guard toggles, settings save/test/logs, diagnostics, modal/drawer close paths, backdrop dismissal and Escape.
+- Fixed and retested two UI defects: async Quick Search focus loss and narrow-screen Activity filter overflow.
+- Detailed evidence: dashboard/QA-REPORT.md.
+
+The Retry button is conditional on engine-unreachable state. The engine was deliberately stopped to expose that state; its retry/reconnect verification is pending restoration of the local engine process.
 
 The temporary upstream was a local test server, not a production service. No real customer API or production MCP server was connected.
 
