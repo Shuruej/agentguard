@@ -4,7 +4,6 @@
 
 - Branch: hardening/rc3-high-fix
 - Source implementation commit: 489d54ecece58828f00efde800c6c9f8349f9531
-- Release evidence commit: d94294699c9361d05499c403d5e074dc1c5c1e16
 - Engine package: 1.0.0-rc.3
 - Windows desktop MSI: 1.0.0-1 (numeric MSI-compatible prerelease)
 - Candidate state: locally built and live-tested; ready for independent Gemini/Claude verification.

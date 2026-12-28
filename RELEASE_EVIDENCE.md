@@ -4,8 +4,6 @@
 
 - Branch: hardening/rc3-high-fix
 - Source implementation commit: 489d54ecece58828f00efde800c6c9f8349f9531
-- Release-evidence documentation commit: d94294699c9361d05499c403d5e074dc1c5c1e16
-- Branch HEAD after documentation commit: d94294699c9361d05499c403d5e074dc1c5c1e16
 - Working tree after each commit: clean
 - Host: Windows 10 Pro, build 19045, x64
 - Node.js: v24.15.0
