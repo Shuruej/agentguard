@@ -3,8 +3,10 @@
 ## Source identity
 
 - Branch: hardening/rc3-high-fix
-- Commit: 489d54ecece58828f00efde800c6c9f8349f9531
-- Working tree after commit: clean
+- Source implementation commit: 489d54ecece58828f00efde800c6c9f8349f9531
+- Release-evidence documentation commit: d94294699c9361d05499c403d5e074dc1c5c1e16
+- Branch HEAD after documentation commit: d94294699c9361d05499c403d5e074dc1c5c1e16
+- Working tree after each commit: clean
 - Host: Windows 10 Pro, build 19045, x64
 - Node.js: v24.15.0
 - npm: 11.19.0
@@ -51,6 +53,7 @@ These are real configuration/deployment limitations, not warnings to suppress. D
 - File: dashboard/src-tauri/target/release/bundle/msi/AgentGuard_1.0.0-1_x64_en-US.msi
 - Size: 4,198,400 bytes
 - SHA256: FF0695BA875D74B1F9EFDE0CFC954B17F3833873D18107F37F4D938B69A3EB24
+- Packaged in: D:\AGENTGUARD\release-candidate-2026-12-28\AgentGuard_1.0.0-1_x64_en-US.msi
 - Extracted executable size: 11,892,224 bytes
 - Extracted executable SHA256: 561779CB7F03D2CD55FB1023CA6E19EAD0467B871232E55C717CD001F3D73628
 
@@ -61,6 +64,7 @@ The MSI was administratively extracted and its executable launched through Run-A
 - File: agentguard-1.0.0-rc.3.tgz
 - npm pack: 24 files, 58.5 kB compressed, 219.8 kB unpacked.
 - Includes IF YOU ARE A AI AGENT.md.
+- SHA256: 3EAE309E00798CAE42A6E4B29350E43E07E87687D134C56E2424E1D2443D4CD1
 - Installed in a clean temporary project.
 - CLI help executed successfully.
 - better-sqlite3 in-memory query returned the expected value.
@@ -86,6 +90,13 @@ The packaged Tauri app was launched against the local Node engine through the re
 - MCP tab explicitly labelled automatic tool discovery as unavailable.
 
 The temporary upstream was a local test server, not a production service. No real customer API or production MCP server was connected.
+
+## Release bundle
+
+- Directory: D:\AGENTGUARD\release-candidate-2026-12-28
+- Archive: D:\AGENTGUARD\AgentGuard-1.0.0-rc.3-Windows-x64.zip
+- Archive SHA256: 0529180CE95D9E96E5BB2609368E3B268E52C082DA571946E48DF114A1612379
+- Internal SHA256SUMS.txt covers the engine tarball and Windows MSI.
 
 ## Known scope boundaries
 
