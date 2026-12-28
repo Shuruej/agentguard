@@ -21,8 +21,9 @@
 - [x] Windows x64 MSI built and administrative extraction verified.
 - [x] Live Tauri IPC and engine integration tested: settings, mode, guard toggles, activity search/details, filtered CSV, diagnostics and token non-persistence.
 - [x] Local launcher tested from an idle engine state; it started the engine and opened the MSI-extracted desktop app.
-- [x] Dashboard buttons and interactive controls: 59/59 assertions passed.
+- [x] Dashboard buttons and interactive controls: 59/59 assertions passed, plus 1/1 conditional Retry/reconnect assertion.
 - [x] Dashboard responsive QA: 36/36 assertions passed at six viewport widths.
+- [x] Conditional Retry/reconnect test: Retry appeared during engine outage; after engine restoration, clicking Retry reconnected the dashboard successfully.
 - [x] Quick-search focus and mobile Activity filter overflow defects fixed, MSI rebuilt and retested.
 - [x] Current source committed; working tree clean.
 
@@ -30,7 +31,7 @@ Evidence and exact artifact hashes: RELEASE_EVIDENCE.md. Reviewer instructions: 
 
 ## Remaining release gates
 
-- [ ] Conditional dashboard Retry/reconnect test after restoring the intentionally stopped local engine.
+
 - [ ] Gemini independent security/code review.
 - [ ] Claude independent test run and adversarial review.
 - [ ] Cross-platform CI and CodeQL for this exact commit.

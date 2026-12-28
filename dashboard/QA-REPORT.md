@@ -12,7 +12,8 @@ Desktop bundle: AgentGuard_1.0.0-1_x64_en-US.msi.
 | Main interactive QA | 44 | 44 passed, 0 failed |
 | Additional button / dialog QA | 15 | 15 passed, 0 failed |
 | Responsive viewport QA | 36 | 36 passed, 0 failed |
-| Total | 95 | 95 passed, 0 failed |
+| Retry / reconnect | 1 | 1 passed, 0 failed |
+| Total | 96 | 96 passed, 0 failed |
 
 The 36 responsive checks cover all six dashboard screens at 1440, 1120, 860, 560, 390 and 320 CSS pixels. The Activity table is intentionally horizontally scrollable inside its table container. The Activity filter group is horizontally scrollable inside its own container on narrow viewports; the document itself has no horizontal overflow.
 
@@ -46,7 +47,7 @@ Both fixes were included in the rebuilt production MSI and retested against the 
 
 ## Conditional / unavailable controls
 
-- The Retry button only appears when the engine is unreachable. The engine was deliberately stopped to expose that error state; the retry-and-reconnect test is pending restoration of the engine process.
+- The engine was deliberately stopped to expose the unreachable state. The Retry button appeared, was clicked after the same local engine was restored, and the dashboard returned to its connected Overview state. Authenticated engine health was independently confirmed after restart.
 - Preview-only dismiss-banner is not present in the live Tauri desktop app.
 - Automatic API/OpenAPI and MCP discovery is not implemented in this build.
 - Historical time-series analytics and arbitrary route-policy authoring are not implemented. Their controls are correctly shown as unavailable/read-only rather than fabricated.

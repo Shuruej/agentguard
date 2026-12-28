@@ -95,12 +95,13 @@ The rebuilt MSI was administratively extracted and the extracted Windows x64 app
 - Main interactive QA: 44/44 assertions passed.
 - Additional button, dialog and keyboard QA: 15/15 assertions passed.
 - Responsive layout: 36/36 assertions passed across all six screens at 1440, 1120, 860, 560, 390 and 320 CSS pixels.
-- Total: 95/95 assertions passed, 0 failed.
+- Conditional Retry/reconnect: 1/1 passed. The engine-unreachable state displayed Retry; after the local engine restarted and authenticated health passed, clicking Retry returned the dashboard to Engine connected. The UI was then verified in Settings and Policies, with Observe mode active and both loop detection and write deduplication enabled.
+- Total: 96/96 assertions passed, 0 failed.
 - Covered navigation, top-bar actions, quick search, Ctrl+K, activity search/filters, event details, CSV export, policy reload, observe/enforce confirmation, both guard toggles, settings save/test/logs, diagnostics, modal/drawer close paths, backdrop dismissal and Escape.
 - Fixed and retested two UI defects: async Quick Search focus loss and narrow-screen Activity filter overflow.
 - Detailed evidence: dashboard/QA-REPORT.md.
 
-The Retry button is conditional on engine-unreachable state. The engine was deliberately stopped to expose that state; its retry/reconnect verification is pending restoration of the local engine process.
+The conditional Retry/reconnect test is complete. The app and engine were left running; authenticated health returned ok=true.
 
 The temporary upstream was a local test server, not a production service. No real customer API or production MCP server was connected.
 
