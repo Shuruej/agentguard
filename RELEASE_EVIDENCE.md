@@ -93,7 +93,7 @@ The temporary upstream was a local test server, not a production service. No rea
 
 - Directory: D:\AGENTGUARD\release-candidate-2026-12-28
 - Archive: D:\AGENTGUARD\AgentGuard-1.0.0-rc.3-Windows-x64.zip
-- Archive SHA256: 0529180CE95D9E96E5BB2609368E3B268E52C082DA571946E48DF114A1612379
+- Outer archive checksum: see D:\AGENTGUARD\SHA256SUMS-OUTER.txt alongside the archive.
 - Internal SHA256SUMS.txt covers the engine tarball and Windows MSI.
 
 ## Known scope boundaries
