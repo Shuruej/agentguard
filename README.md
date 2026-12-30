@@ -27,6 +27,8 @@ Start in `observe` mode, add your real routes and verified keys, then review `wo
 
 > **Release:** `AgentGuard Beta` (`v1.0.0-beta.1`) | **License:** MIT | **Status:** public beta; seeking developer testing
 
+> **Feedback:** [Report a bug](https://github.com/Shuruej/agentguard/issues/new/choose) | [Discussions](https://github.com/Shuruej/agentguard/discussions) | [Beta launch and free distribution plan](BETA_LAUNCH_PLAN.md)
+
 This is an early beta, not a security-certified product or a production security guarantee. The beta includes the RC3 hardening pass, which addresses review findings across identity binding, Unicode and lossless request fingerprints, fail-closed route defaults, webhook request representation, strict configuration validation, path normalization, inspection access and request-body resource limits. It also adds soak and transport smoke tests. Independent security review is still needed. See [Changelog](CHANGELOG.md) for release-candidate changes. Release acceptance gates are tracked in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). Verification methodology and evidence retention rules are documented in [evidence/README.md](evidence/README.md), with the current release measurements in [RELEASE_EVIDENCE.md](RELEASE_EVIDENCE.md).
 
 Drop AgentGuard in front of **any backend/API or HTTP MCP server**:
