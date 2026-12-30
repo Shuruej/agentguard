@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, writeFileSync, accessSync, constants as fsConstants } from "node:fs";
+import { existsSync, writeFileSync, accessSync, readFileSync, constants as fsConstants } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -39,8 +39,10 @@ function parseArgs(argv: string[]): ParsedArgs {
   return { cmd, flags };
 }
 
+const packageVersion = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version as string;
+
 function printUsage(): void {
-  console.log(`AgentGuard v1.0.0-rc.3
+  console.log(`AgentGuard v${packageVersion}
 
 Usage:
   agentguard init    [--config agentguard.config.json]
@@ -296,7 +298,7 @@ async function main(): Promise<void> {
   }
 
   if (cmd === "version" || flags.version === "true") {
-    console.log("agentguard 1.0.0-rc.3");
+    console.log("agentguard " + packageVersion);
     return;
   }
 

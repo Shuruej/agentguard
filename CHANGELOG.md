@@ -1,3 +1,8 @@
+## [1.0.0-beta.1] - 2026-12-30
+
+- First public beta for developer evaluation. Includes the RC3 execution-safety hardening pass, self-hosted HTTP proxy, Node.js middleware, API/HTTP MCP example, optional desktop dashboard, and structured developer feedback routes.
+- Beta testers should start in observe mode, use synthetic data and non-production credentials, and report reproducible defects through GitHub Issues. This release is not security-certified and is not a production security guarantee.
+
 ## [1.0.0-rc.3] - 2026-12-28
 
 ### Added
@@ -13,7 +18,7 @@
 
 # Changelog
 
-All notable AgentGuard changes are recorded here. This project is currently in release-candidate development; no stable `1.0.0` release has been published.
+All notable AgentGuard changes are recorded here. This project is currently in public beta; no stable `1.0.0` release has been published.
 
 ## 1.0.0-rc.3 - unreleased
 - Fixed proxy-wide request-body capacity exhaustion: body-reader slots are scoped per proxy instance, bodyless requests do not consume slots, and slots are released immediately after body receipt rather than after long-lived upstream/SSE responses. Aggregate buffered-byte accounting remains active until the body buffer is released.
