@@ -1,0 +1,61 @@
+﻿name: Bug report
+about: Report a reproducible AgentGuard Beta defect
+labels: [bug, beta-feedback]
+body:
+  - type: markdown
+    attributes:
+      value: 'Use synthetic data and non-production credentials. For suspected security vulnerabilities, follow SECURITY.md instead of opening a public issue.'
+  - type: input
+    id: version
+    attributes:
+      label: AgentGuard version
+      placeholder: '1.0.0-beta.1'
+    validations:
+      required: true
+  - type: input
+    id: node
+    attributes:
+      label: Node.js version
+      placeholder: 'node --version'
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Windows, macOS, Linux, Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: AgentGuard mode
+      options: [observe, enforce, not started]
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest reproducible example and relevant sanitized configuration.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized logs / error output
+      render: text
+    validations:
+      required: false

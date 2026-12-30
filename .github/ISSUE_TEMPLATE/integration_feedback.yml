@@ -1,0 +1,36 @@
+﻿name: Integration or developer feedback
+about: Suggest an integration, share test results, or improve the beta
+labels: [beta-feedback]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Feedback type
+      options: [Integration request, Compatibility report, False positive, False negative, Performance, Documentation, Feature suggestion, Other]
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: Agent framework / MCP client / API stack
+    validations:
+      required: false
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use case and current setup
+      validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Test results or reproducible example
+      description: Include commands, sanitized config and observed output where possible.
+    validations:
+      required: false
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested improvement
+    validations:
+      required: false
