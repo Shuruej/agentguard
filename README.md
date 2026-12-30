@@ -1,27 +1,33 @@
 # AgentGuard
 
-**A lightweight execution-safety gateway for AI agent developers.**
+<p align="center">
+  <img src="docs/brand/assets/wordmark-horizontal-light-crop.jpg" alt="AgentGuard" width="620" />
+</p>
 
-AgentGuard is a free, open-source, self-hosted HTTP reverse proxy and Node.js middleware for independent AI-agent developers and small AI automation teams. It sits between an agent and the APIs or HTTP-based MCP servers it uses, applying deterministic controls against repeated actions, runaway request volume, uncontrolled daily spend, and invalid requests. Enforcement does not depend on an LLM.
+[Brand guidelines and logo assets](docs/brand/BRAND_GUIDELINES.md)
+
+**Open-source execution-safety tool for AI-agents.**
+
+AgentGuard is a free, open-source, self-hosted HTTP reverse proxy and Node.js middleware that sits between AI-agents and the APIs or HTTP-based MCP servers they use, applying deterministic controls against repeated actions, runaway request volume, uncontrolled daily spend, and invalid requests. Enforcement does not depend on an LLM.
 
 ## Try it quickly
 
 ```bash
-git clone --branch hardening/rc3-high-fix https://github.com/Shuruej/agentguard.git
+git clone --branch v1.0.0-beta.1 https://github.com/Shuruej/agentguard.git
 cd agentguard
 npm ci
 npm run build
 node dist/cli.js version
-# agentguard 1.0.0-rc.3
+# agentguard 1.0.0-beta.1
 node dist/cli.js init --config agentguard.config.json
 node dist/cli.js doctor --config agentguard.config.json
 ```
 
 Start in `observe` mode, add your real routes and verified keys, then review `would_block` events before enabling enforcement. A runnable Streamable HTTP MCP server example is in [`examples/express-mcp-server.mjs`](examples/express-mcp-server.mjs).
 
-> **Current branch:** `hardening/rc3-high-fix` (unreleased) | **Latest tag:** `v1.0.0-rc.2` | **License:** MIT | **Status:** seeking independent developer testing
+> **Release:** `AgentGuard Beta` (`v1.0.0-beta.1`) | **License:** MIT | **Status:** public beta; seeking developer testing
 
-This is an early release candidate, not a security-certified product. The unreleased RC3 hardening pass addresses review findings across identity binding, Unicode and lossless request fingerprints, fail-closed route defaults, webhook request representation, strict configuration validation, path normalization, inspection access and request-body resource limits. It also adds soak and transport smoke tests. Independent security review is still needed. See [Changelog](CHANGELOG.md) for release-candidate changes. Release acceptance gates are tracked in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). Verification methodology and evidence retention rules are documented in [evidence/README.md](evidence/README.md), with the current release measurements in [RELEASE_EVIDENCE.md](RELEASE_EVIDENCE.md).
+This is an early beta, not a security-certified product or a production security guarantee. The beta includes the RC3 hardening pass, which addresses review findings across identity binding, Unicode and lossless request fingerprints, fail-closed route defaults, webhook request representation, strict configuration validation, path normalization, inspection access and request-body resource limits. It also adds soak and transport smoke tests. Independent security review is still needed. See [Changelog](CHANGELOG.md) for release-candidate changes. Release acceptance gates are tracked in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). Verification methodology and evidence retention rules are documented in [evidence/README.md](evidence/README.md), with the current release measurements in [RELEASE_EVIDENCE.md](RELEASE_EVIDENCE.md).
 
 Drop AgentGuard in front of **any backend/API or HTTP MCP server**:
 

@@ -1,5 +1,9 @@
 # AgentGuard Desktop
 
+![AgentGuard](../docs/brand/assets/wordmark-horizontal-light-crop.jpg)
+
+The application icon, browser favicons and logo usage follow the [AgentGuard brand guidelines](../docs/brand/BRAND_GUIDELINES.md).
+
 AgentGuard Desktop is an optional local control and inspection surface for the AgentGuard Node.js engine. It is not the enforcement engine.
 
 ## Connected functionality
