@@ -1,4 +1,4 @@
-﻿name: Integration or developer feedback
+name: Integration or developer feedback
 about: Suggest an integration, share test results, or improve the beta
 labels: [beta-feedback]
 body:
@@ -19,7 +19,7 @@ body:
     id: use_case
     attributes:
       label: Use case and current setup
-      validations:
+    validations:
       required: true
   - type: textarea
     id: evidence
