@@ -1,8 +1,8 @@
-# AgentGuard external developer acceptance test
+﻿# AgentGuard external developer acceptance test
 
 ## Target
 
-Repository: https://github.com/Shuruej/agentguard
+Repository: https://github.com/agi-guard/agentguard
 
 Review exact commit: `bb1042546267c831505f92ea175205cbe58182d7`
 

@@ -1,4 +1,4 @@
-# AgentGuard
+﻿# AgentGuard
 
 <p align="center">
   <img src="docs/brand/assets/wordmark-horizontal-light-crop.jpg" alt="AgentGuard" width="620" />
@@ -13,7 +13,7 @@ AgentGuard is a free, open-source, self-hosted HTTP reverse proxy and Node.js mi
 ## Try it quickly
 
 ```bash
-git clone --branch v1.0.0-beta.1 https://github.com/Shuruej/agentguard.git
+git clone --branch v1.0.0-beta.1 https://github.com/agi-guard/agentguard.git
 cd agentguard
 npm ci
 npm run build
@@ -27,7 +27,7 @@ Start in `observe` mode, add your real routes and verified keys, then review `wo
 
 > **Release:** `AgentGuard Beta` (`v1.0.0-beta.1`) | **License:** MIT | **Status:** public beta; seeking developer testing
 
-> **Feedback:** [Report a bug](https://github.com/Shuruej/agentguard/issues/new/choose) | [Discussions](https://github.com/Shuruej/agentguard/discussions) | [Beta launch and free distribution plan](BETA_LAUNCH_PLAN.md)
+> **Feedback:** [Report a bug](https://github.com/agi-guard/agentguard/issues/new/choose) | [Discussions](https://github.com/agi-guard/agentguard/discussions) | [Beta launch and free distribution plan](BETA_LAUNCH_PLAN.md)
 
 This is an early beta, not a security-certified product or a production security guarantee. The beta includes the RC3 hardening pass, which addresses review findings across identity binding, Unicode and lossless request fingerprints, fail-closed route defaults, webhook request representation, strict configuration validation, path normalization, inspection access and request-body resource limits. It also adds soak and transport smoke tests. Independent security review is still needed. See [Changelog](CHANGELOG.md) for release-candidate changes. Release acceptance gates are tracked in [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md). Verification methodology and evidence retention rules are documented in [evidence/README.md](evidence/README.md), with the current release measurements in [RELEASE_EVIDENCE.md](RELEASE_EVIDENCE.md).
 

@@ -1,4 +1,4 @@
-# AgentGuard Release Evidence
+﻿# AgentGuard Release Evidence
 
 > Current verification snapshot: 2026-12-28. This snapshot supersedes older gate statuses retained below for history.
 
@@ -7,15 +7,15 @@
 - Candidate: AgentGuard 1.0.0-rc.3
 - Branch: hardening/rc3-high-fix
 - Verified source commit: f02cb844bcedf6149663464f655d584d774233d1
-- Repository: https://github.com/Shuruej/agentguard
+- Repository: https://github.com/agi-guard/agentguard
 - Working tree: clean; branch synchronized with origin.
 
 ## Verification passed
 
 - GitHub Actions CI: 10/10 jobs passed, final attempt 4, on the verified source commit. This includes Node 22.13 and Node 24 on Ubuntu, Windows, and macOS, plus network-fault injection, TLS/HTTP2 edge testing, k6 load testing, and CI soak.
-  - Run: https://github.com/Shuruej/agentguard/actions/runs/52278283103
+  - Run: https://github.com/agi-guard/agentguard/actions/runs/52278283103
 - CodeQL: passed on the same source commit. Open code-scanning alerts: 0.
-  - Run: https://github.com/Shuruej/agentguard/actions/runs/52278283031
+  - Run: https://github.com/agi-guard/agentguard/actions/runs/52278283031
 - Windows Node 24.15.0 local verification: production build passed; 149/149 tests passed; MCP SDK E2E passed; HTTPS upstream smoke passed against https://example.com; full and production-only npm audit checks reported 0 vulnerabilities.
 - Windows 10-minute GET/health soak: completed successfully with 12 workers.
 - Windows mixed-traffic soak: 21,620 requests, 0 failures across 10,308 GET, 6,872 POST, and 4,440 SSE requests over 121.2 seconds. Latency: p50 74 ms, p95 234 ms, p99 264 ms, max 352 ms. RSS: approximately 247-248 MiB.
@@ -46,7 +46,7 @@ The older Claude/Gemini findings were followed by targeted hardening commits in 
 ## Release decision
 
 The RC.3 candidate has passed the available automated, desktop, and local stress verification. Do not label or tag it as stable v1.0.0 yet until the remaining release blockers are completed or explicitly waived.
-# Current release-candidate evidence â€” 2026-12-28
+# Current release-candidate evidence Ã¢â‚¬â€ 2026-12-28
 
 ## Source identity
 
@@ -131,7 +131,7 @@ The packaged Tauri app was launched against the local Node engine through the re
 - Event detail drawer fetched the event and displayed decision evidence.
 - Filtered CSV export produced a header plus 5 matching rows; no nonmatching routes leaked.
 - Settings test and save succeeded; persisted settings did not contain the inspection token.
-- Diagnostics returned â€œAll diagnostics passedâ€ with a temporary local upstream, and correctly reported one failing check when that upstream was stopped.
+- Diagnostics returned Ã¢â‚¬Å“All diagnostics passedÃ¢â‚¬Â with a temporary local upstream, and correctly reported one failing check when that upstream was stopped.
 - Diagnostics log view reported that the engine does not retain a diagnostics log stream instead of fabricating entries.
 - Usage and overview views explicitly labelled historical time-series and per-agent attribution as unavailable.
 - MCP tab explicitly labelled automatic tool discovery as unavailable.
@@ -205,7 +205,7 @@ This file records evidence for the current release candidate. It is not a produc
 | Short CI soak | Run `51980312712`, Ubuntu 26.04 / Node 24: 63,606 requests, 0 failures, 8 workers, 90.008 seconds incl. 60-second idle/GC drain, RSS growth 8 MiB / 128 MiB limit, request p95 4.59 ms, health p95 9.46 ms. | Pass |
 | Local extended soak | Windows, exact source candidate `fe0b1eb`: 199,956 requests, 8 workers, 660.041 seconds incl. 60-second idle/GC drain, 0 failures, RSS growth 109 MiB / 128 MiB limit | Pass |
 | Package integrity | Packed current candidate (23 files, 52.3 kB), installed tarball into a clean temporary npm project, imported `agentguard`, `/proxy`, `/store`, `/config`, opened/closed an in-memory SQLite store and ran CLI `--help` | Pass (npm emitted an allowScripts warning for `better-sqlite3`; runtime native-store smoke passed) |
-| Cross-platform CI | Run `51980312712` on branch head `c7f823b32f0e54f98507ea4a9c5d811d05f0224e`, including exact candidate code/test commit `bb1042546267c831505f92ea175205cbe58182d7`: all six Node 22.13/24 Ã— Ubuntu/Windows/macOS 15 Intel jobs passed. Toxiproxy, Caddy TLS edge, k6 and short soak also passed. The prior docs-only run `51979186036` exposed a timing race in the aggregate-buffer test on Node 22 macOS; deterministic follow-up `bb10425` resolved it. | Pass, 6/6 matrix + supporting jobs |
+| Cross-platform CI | Run `51980312712` on branch head `c7f823b32f0e54f98507ea4a9c5d811d05f0224e`, including exact candidate code/test commit `bb1042546267c831505f92ea175205cbe58182d7`: all six Node 22.13/24 Ãƒâ€” Ubuntu/Windows/macOS 15 Intel jobs passed. Toxiproxy, Caddy TLS edge, k6 and short soak also passed. The prior docs-only run `51979186036` exposed a timing race in the aggregate-buffer test on Node 22 macOS; deterministic follow-up `bb10425` resolved it. | Pass, 6/6 matrix + supporting jobs |
 | CodeQL | JavaScript/TypeScript and GitHub Actions analysis, run `51980312828` on branch head `c7f823b32f0e54f98507ea4a9c5d811d05f0224e`, including exact candidate `bb1042546267c831505f92ea175205cbe58182d7` | Pass |
 
 ## Load and soak measurements
@@ -284,7 +284,7 @@ These figures are regression measurements for this synthetic setup, not a capaci
 
 ## Remaining release blockers or explicit limitations
 
-- [x] **Cross-platform CI:** run `51980312712` on candidate tree `c7f823b` (including exact code/test commit `bb10425`) passed all six Node 22.13/24 Ã— Ubuntu/Windows/macOS 15 Intel jobs, plus Toxiproxy, Caddy TLS, k6 and short soak. Apple Silicon macOS remains outside the matrix.
+- [x] **Cross-platform CI:** run `51980312712` on candidate tree `c7f823b` (including exact code/test commit `bb10425`) passed all six Node 22.13/24 Ãƒâ€” Ubuntu/Windows/macOS 15 Intel jobs, plus Toxiproxy, Caddy TLS, k6 and short soak. Apple Silicon macOS remains outside the matrix.
 - [x] **CodeQL:** current candidate analysis `51980312828` passed on candidate tree `c7f823b`.
 - [x] **Security alerts:** code-scanning alerts queried after run `51980312828`; zero open alerts returned.
 - [x] **Current local verification:** build, 136/136 tests across 10 files, official MCP SDK E2E, `npm audit` and `npm audit --omit=dev` all pass on Windows/Node 24.15.0. The full suite was rerun after the final deterministic test-only change in `bb10425`.
@@ -305,7 +305,7 @@ These figures are regression measurements for this synthetic setup, not a capaci
 Do not tag or publish stable `v1.0.0` until all release-blocking items in `RELEASE_CHECKLIST.md` are either passed with evidence or explicitly accepted as documented limitations by the maintainer. The current candidate has substantial positive evidence, but it is not yet an independent security PASS or a complete production-readiness verdict.
 
 
-## Exact-commit CI and CodeQL verification — 2026-12-28
+## Exact-commit CI and CodeQL verification â€” 2026-12-28
 
 Tested source commit: `f02cb844bcedf6149663464f655d584d774233d1` on `hardening/rc3-high-fix`.
 
@@ -316,6 +316,6 @@ Tested source commit: `f02cb844bcedf6149663464f655d584d774233d1` on `hardening/r
 - k6 read/write load profile; passed.
 - Short concurrent soak; passed.
 - GitHub CodeQL run `52278283031`: completed successfully, 2/2 analyses (JavaScript/TypeScript and GitHub Actions).
-- Run links: https://github.com/Shuruej/agentguard/actions/runs/52278283103 and https://github.com/Shuruej/agentguard/actions/runs/52278283031.
+- Run links: https://github.com/agi-guard/agentguard/actions/runs/52278283103 and https://github.com/agi-guard/agentguard/actions/runs/52278283031.
 
 Additional local rerun on Windows, Node.js v24.15.0: engine test suite 149/149 across 13 files; TypeScript build; engine and dashboard npm audits (0 vulnerabilities each); dashboard production build; Rust fmt check; Rust clippy with warnings denied; Rust tests 3/3; official MCP SDK E2E; HTTPS upstream smoke against https://example.com/ (HTTP 200, TLS verified). The local standalone edge/Toxiproxy commands were not run because this workstation has no configured public edge URL or authenticated Toxiproxy endpoint; the isolated equivalent checks passed in the exact-commit GitHub CI run above.

@@ -15,7 +15,7 @@ Do not point the beta at critical production systems or rely on it as the only s
 
 ## Feedback routes
 
-- Bugs and reproducible defects: https://github.com/Shuruej/agentguard/issues/new/choose
+- Bugs and reproducible defects: https://github.com/agi-guard/agentguard/issues/new/choose
 - General feedback and design discussion: enable and use GitHub Discussions on the repository.
 - Security vulnerabilities: follow `SECURITY.md`; do not publish exploit details in public issues.
 - Contributions: follow `CONTRIBUTING.md`.

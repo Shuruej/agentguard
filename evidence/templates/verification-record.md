@@ -2,7 +2,7 @@
 
 - **Status:** NOT RUN | PASS | FAIL | BLOCKED | NOT APPLICABLE
 - **Recorded at (UTC):** YYYY-MM-DDTHH:MM:SSZ
-- **Repository:** Shuruej/agentguard
+- **Repository:** agi-guard/agentguard
 - **Branch:** <branch>
 - **Commit:** `<full 40-character SHA>`
 - **Working tree:** clean | dirty (describe changes)

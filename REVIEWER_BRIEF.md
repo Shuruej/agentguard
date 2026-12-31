@@ -1,9 +1,9 @@
-# Independent review brief: AgentGuard 1.0.0-rc.3
+﻿# Independent review brief: AgentGuard 1.0.0-rc.3
 
 ## Exact commit for fresh independent review
 
 Review only this source commit and its tree:
-- Repository: https://github.com/Shuruej/agentguard
+- Repository: https://github.com/agi-guard/agentguard
 - Branch: hardening/rc3-high-fix
 - Commit: f02cb844bcedf6149663464f655d584d774233d1
 

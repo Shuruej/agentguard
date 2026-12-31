@@ -37,7 +37,7 @@ function Invoke-Gate([string]$Name, [string]$Command, [scriptblock]$Action, [boo
 }
 $envInfo = [ordered]@{
   capturedAtUtc=(Get-Date).ToUniversalTime().ToString('o')
-  repository='Shuruej/agentguard'; branch=$branch; commit=$sha; workingTreeClean=(-not $dirty)
+  repository='agi-guard/agentguard'; branch=$branch; commit=$sha; workingTreeClean=(-not $dirty)
   os=[System.Runtime.InteropServices.RuntimeInformation]::OSDescription
   architecture=[System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
   powershell=$PSVersionTable.PSVersion.ToString(); node=(node --version); npm=((npm.cmd --version | Out-String).Trim()); git=((git --version | Out-String).Trim())

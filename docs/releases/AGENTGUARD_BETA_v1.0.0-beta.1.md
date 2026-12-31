@@ -9,7 +9,7 @@ AgentGuard Beta is an early public release for developers to evaluate a self-hos
 Requires Node.js 22.13.0 or newer.
 
 ```bash
-git clone --branch v1.0.0-beta.1 https://github.com/Shuruej/agentguard.git
+git clone --branch v1.0.0-beta.1 https://github.com/agi-guard/agentguard.git
 cd agentguard
 npm ci
 npm run build
@@ -45,9 +45,9 @@ Report suspected vulnerabilities privately according to `SECURITY.md`, not in pu
 
 ## Feedback
 
-- Bugs: https://github.com/Shuruej/agentguard/issues
-- Discussions: https://github.com/Shuruej/agentguard/discussions
-- Contributions: https://github.com/Shuruej/agentguard/blob/beta/CONTRIBUTING.md
-- Security: https://github.com/Shuruej/agentguard/blob/beta/SECURITY.md
+- Bugs: https://github.com/agi-guard/agentguard/issues
+- Discussions: https://github.com/agi-guard/agentguard/discussions
+- Contributions: https://github.com/agi-guard/agentguard/blob/beta/CONTRIBUTING.md
+- Security: https://github.com/agi-guard/agentguard/blob/beta/SECURITY.md
 
 Thanks to developers who test, review, report bugs and contribute fixes. This beta is deliberately open for scrutiny.
