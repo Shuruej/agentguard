@@ -4,7 +4,7 @@ import { URL } from "node:url";
 import type { AgentGuardConfig } from "./config.js";
 import type { Store } from "./store.js";
 import { evaluateRequest, handleInspectionRequest, writeDecision, PayloadTooLargeError, isMcpRoute } from "./guard.js";
-import { canonicalizePath, normalizePathForForwarding, InvalidPathError } from "./detectors.js";
+import { canonicalizePath, normalizePathForForwarding, InvalidPathError, classifyIdentity, computeAgentId } from "./detectors.js";
 
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_BUFFERED_BODY_BYTES = 64 * 1024 * 1024;
@@ -294,6 +294,20 @@ export function createProxyServer(config: AgentGuardConfig, store: Store): Proxy
     const canonicalPath = canonicalizePath(rawPath);
     const forwardingPath = normalizePathForForwarding(rawPath);
     const isMcpPath = isMcpRoute(canonicalPath, config);
+    // Reject unverified clients from headers alone, before they can occupy a body-read slot.
+    const requestIdentity = config.requireVerifiedKeys === true ? classifyIdentity(req.headers, config) : undefined;
+    if (requestIdentity !== undefined && requestIdentity !== "verified_agent") {
+      const identity = requestIdentity;
+      const agentId = computeAgentId(req.headers, identity, req.socket.remoteAddress, config);
+      store.recordEvent({ ts: Date.now(), agentId, identity, method: req.method ?? "GET", path: canonicalPath, routeKey: (req.method ?? "GET").toUpperCase() + ":" + canonicalPath, verdict: "blocked", reason: "verified_identity_required", spendUsd: 0, detail: "A configured verified API key is required." });
+      res.statusCode = 401;
+      res.setHeader("connection", "close");
+      res.setHeader("x-agentguard-verdict", "blocked");
+      res.setHeader("x-agentguard-reason", "verified_identity_required");
+      res.setHeader("content-type", "application/json; charset=utf-8");
+      res.end(JSON.stringify({ error: "verified_identity_required", message: "verified_identity_required", instruction_for_agent: "Request blocked by AgentGuard.", detail: "A configured verified API key is required." }));
+      return;
+    }
     const contentEncoding = String(req.headers["content-encoding"] ?? "identity").trim().toLowerCase() || "identity";
     if (isMcpPath && contentEncoding !== "identity") {
       req.resume();

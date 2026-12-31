@@ -1,6 +1,6 @@
 {
   "name": "agentguard",
-  "version": "1.0.0-beta.1",
+  "version": "1.0.0-beta.2",
   "description": "Open-source execution-safety tool for AI-agents.",
   "license": "MIT",
   "type": "module",

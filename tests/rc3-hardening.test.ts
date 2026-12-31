@@ -6,7 +6,7 @@ import { createProxyServer } from "../src/proxy.js";
 import { createAgentGuard } from "../src/guard.js";
 import { createSqliteStore, type Store } from "../src/store.js";
 import type { AgentGuardConfig } from "../src/config.js";
-import { computePrincipalId, hashWriteRequest, parseBody } from "../src/detectors.js";
+import { computePrincipalId, hashWriteRequest, hashPayload, parseBody } from "../src/detectors.js";
 import { EventEmitter } from "node:events";
 
 const KEY = "rc3-verified-key";
@@ -433,4 +433,41 @@ describe("AgentGuard RC3 reproduced-finding fixes",()=>{
     } finally { await proxy.close(); }
   });
 
+});
+
+describe("AgentGuard beta.2 regression fixes", () => {
+  it("ignores only MCP tools/call progressToken metadata when fingerprinting writes", () => {
+    const body = (token: string, trace?: string) => parseBody(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "transfer", arguments: { amount: 5 }, _meta: { progressToken: token, ...(trace ? { trace } : {}) } } })), "application/json");
+    expect(hashPayload(body("progress-a"))).toBe(hashPayload(body("progress-b")));
+    expect(hashPayload(body("progress-a", "trace-one"))).not.toBe(hashPayload(body("progress-b", "trace-two")));
+    const nestedMetaA = parseBody(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "transfer", arguments: { _meta: { progressToken: "nested-a" } } } })), "application/json");
+    const nestedMetaB = parseBody(Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "transfer", arguments: { _meta: { progressToken: "nested-b" } } } })), "application/json");
+    expect(hashPayload(nestedMetaA)).not.toBe(hashPayload(nestedMetaB));
+    const emptyMeta = parseBody(Buffer.from('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"transfer","arguments":{"amount":5},"_meta":{"progressToken":"fresh"}}}'), "application/json");
+    const noMeta = parseBody(Buffer.from('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"transfer","arguments":{"amount":5}}}'), "application/json");
+    expect(hashPayload(emptyMeta)).toBe(hashPayload(noMeta));
+  });
+
+  it("rejects stalled unauthenticated POSTs before they consume body-read slots", async () => {
+    let hits = 0;
+    const target = createServer((req, res) => { hits++; req.resume(); req.on("end", () => res.end("ok")); });
+    servers.push(target);
+    const targetPort = await listen(target);
+    const { proxy, port } = await proxyFor(targetPort, [{ path: "/write", method: "POST", maxPerWindow: 100 }], { requireVerifiedKeys: true });
+    const stalled = Array.from({ length: 40 }, () => {
+      const socket = createConnection({ host: "127.0.0.1", port });
+      socket.on("error", () => {});
+      socket.write("POST /write HTTP/1.1\r\nHost: localhost\r\nContent-Length: 100\r\nConnection: close\r\n\r\n");
+      return socket;
+    });
+    try {
+      await delay(150);
+      const accepted = await rawRequest(port, "/write", Buffer.from('{"ok":true}'), { "content-type": "application/json", "x-api-key": KEY });
+      expect(accepted.status).toBe(200);
+      expect(hits).toBe(1);
+    } finally {
+      for (const socket of stalled) socket.destroy();
+      await proxy.close();
+    }
+  });
 });

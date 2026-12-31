@@ -14,6 +14,7 @@ import { createProxyServer } from "../dist/proxy.js";
 const dir = mkdtempSync(join(tmpdir(), "agentguard-real-mcp-"));
 let safeExecutions = 0;
 let restrictedExecutions = 0;
+let transferExecutions = 0;
 let webhookCalls = 0;
 const sessions = new Map();
 
@@ -33,6 +34,7 @@ function createMcpServer() {
     restrictedExecutions++;
     return { content: [{ type: "text", text: `processed:${target}` }] };
   });
+  server.registerTool("transfer", { description: "State-changing transfer test", inputSchema: { target: z.string() } }, async ({ target }) => { transferExecutions++; return { content: [{ type: "text", text: "transferred:" + target }] }; });
   server.registerResource(
     "status",
     "agentguard://status",
@@ -141,6 +143,8 @@ try {
   await client.connect(clientTransport);
   const listed = await client.listTools();
   const first = await client.callTool({ name: "safe_echo", arguments: { text: "hello" } });
+  let transferBlocked = 0;
+  for (let i = 0; i < 5; i++) { try { await client.callTool({ name: "transfer", arguments: { target: "same-account" } }, undefined, { onprogress: () => {} }); } catch { transferBlocked++; } }
 
   let readOnlyDuplicateAllowed = false;
   let readOnlyDuplicateError = "";
@@ -181,6 +185,8 @@ try {
     permissionError,
     safeToolExecutions: safeExecutions,
     restrictedToolExecutions: restrictedExecutions,
+    transferToolExecutions: transferExecutions,
+    transferDuplicateCallsBlocked: transferBlocked,
     validationWebhookCalls: webhookCalls,
     expected: { safeToolExecutions: 3, restrictedToolExecutions: 0 }
   };
@@ -197,7 +203,9 @@ try {
     !promptRead.messages.some((message) => message.content?.text === "Say hello to Ada.") ||
     !permissionDenied ||
     safeExecutions !== 3 ||
-    restrictedExecutions !== 0
+    restrictedExecutions !== 0 ||
+    transferExecutions !== 1 ||
+    transferBlocked !== 4
   ) process.exitCode = 1;
 } finally {
   await client.close().catch(() => {});
