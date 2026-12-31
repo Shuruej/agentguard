@@ -71,7 +71,14 @@ function normalizePath(rawPath: string, lowercase: boolean): string {
     const matrixFreeSegment = rawSegment.split(";", 1)[0];
     if (matrixFreeSegment === ".") continue;
     if (matrixFreeSegment === "..") { segments.pop(); continue; }
-    const segment = matrixFreeSegment.replace(/[. ]+$/g, "");
+    // Trim trailing dots/spaces in one linear pass; avoid regex backtracking on request paths.
+    let segmentEnd = matrixFreeSegment.length;
+    while (segmentEnd > 0) {
+      const code = matrixFreeSegment.charCodeAt(segmentEnd - 1);
+      if (code !== 0x2e && code !== 0x20) break;
+      segmentEnd--;
+    }
+    const segment = matrixFreeSegment.slice(0, segmentEnd);
     if (!segment) continue;
     segments.push(lowercase ? segment.toLowerCase() : segment);
   }
@@ -106,18 +113,27 @@ function sanitizeId(value: string): string {
   return value.trim().replace(/[\x00-\x1f\x7f]/g, "").slice(0, 128);
 }
 
+function authorizationKey(value: string | undefined): string | null {
+  if (!value) return null;
+  // Parse the two supported schemes without regexes over attacker-controlled headers.
+  const lower = value.slice(0, 6).toLowerCase();
+  const schemeLength = lower === "bearer" || lower === "apikey" ? 6 : 0;
+  if (schemeLength === 0) return null;
+  let index = schemeLength;
+  if (index >= value.length || !isHeaderWhitespace(value.charCodeAt(index))) return null;
+  while (index < value.length && isHeaderWhitespace(value.charCodeAt(index))) index++;
+  const key = value.slice(index).trim();
+  return key.length > 0 ? key : null;
+}
+
+function isHeaderWhitespace(code: number): boolean {
+  return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+}
+
 export function extractApiKey(headers: Record<string, string | string[] | undefined>): string | null {
   const xApiKey = headerValue(headers, "x-api-key");
   if (xApiKey && xApiKey.trim().length > 0) return xApiKey.trim();
-
-  const authorization = headerValue(headers, "authorization");
-  if (authorization) {
-    const bearer = /^Bearer\s+(.+)$/i.exec(authorization);
-    if (bearer && bearer[1].trim().length > 0) return bearer[1].trim();
-    const apiKeyScheme = /^ApiKey\s+(.+)$/i.exec(authorization);
-    if (apiKeyScheme && apiKeyScheme[1].trim().length > 0) return apiKeyScheme[1].trim();
-  }
-  return null;
+  return authorizationKey(headerValue(headers, "authorization"));
 }
 
 export function hasAmbiguousSecurityHeaders(headers: Record<string, string | string[] | undefined>): boolean {
@@ -132,10 +148,8 @@ export function hasAmbiguousSecurityHeaders(headers: Record<string, string | str
 
 export function hasConflictingApiCredentials(headers: Record<string, string | string[] | undefined>): boolean {
   const xApiKey = headerValue(headers, "x-api-key")?.trim();
-  const authorization = headerValue(headers, "authorization");
-  const match = authorization ? /^(?:Bearer|ApiKey)\s+(.+)$/i.exec(authorization) : null;
-  const authorizationKey = match?.[1].trim();
-  return Boolean(xApiKey && authorizationKey && xApiKey !== authorizationKey);
+  const authorizationKeyValue = authorizationKey(headerValue(headers, "authorization"));
+  return Boolean(xApiKey && authorizationKeyValue && xApiKey !== authorizationKeyValue);
 }
 
 export function classifyIdentity(

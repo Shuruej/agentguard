@@ -481,7 +481,7 @@ export async function handleInspectionRequest(
         if (patch.loopDetection) config.loopDetectionEnabled = patch.loopDetection.enabled;
         if (patch.writeDedup) config.writeDedupEnabled = patch.writeDedup.enabled;
         json(200,{ok:true,persisted:true,policy:{loopDetection:{enabled:config.loopDetectionEnabled !== false},writeDedup:{enabled:config.writeDedupEnabled !== false}}});
-      } catch(e) { json(500,{error:"policy_persist_failed",message:e instanceof Error?e.message:String(e)}); }
+      } catch { json(500,{error:"policy_persist_failed",message:"Unable to persist policy settings. Check service logs."}); }
       return true;
     }
     json(405,{error:"method_not_allowed"}); return true;
@@ -500,7 +500,7 @@ export async function handleInspectionRequest(
       persistInspectionConfig(configPath, current);
       config.mode=body.mode;
       json(200,{ok:true,persisted:true,mode:config.mode});
-    } catch(e) { json(500,{error:"mode_persist_failed",message:e instanceof Error?e.message:String(e)}); }
+    } catch { json(500,{error:"mode_persist_failed",message:"Unable to persist mode settings. Check service logs."}); }
     return true;
   }
   if (pathname === "/__agentguard/policies/reload" && req.method === "POST") {
@@ -512,7 +512,7 @@ export async function handleInspectionRequest(
       if (typeof raw.loopDetectionEnabled === "boolean") config.loopDetectionEnabled = raw.loopDetectionEnabled;
       if (typeof raw.writeDedupEnabled === "boolean") config.writeDedupEnabled = raw.writeDedupEnabled;
       json(200,{ok:true,reloaded:true,mode:config.mode});
-    } catch(e) { json(500,{error:"policy_reload_failed",message:e instanceof Error?e.message:String(e)}); }
+    } catch { json(500,{error:"policy_reload_failed",message:"Unable to reload policy settings. Check service logs."}); }
     return true;
   }
   if (pathname === "/__agentguard/activity" && req.method === "GET") {
@@ -539,7 +539,7 @@ export async function handleInspectionRequest(
   if (pathname === "/__agentguard/connections/diagnostics" && req.method === "POST") {
     const target = new URL(config.targetUrl); const started = Date.now();
     try { const response = await fetch(target,{method:"HEAD",signal:AbortSignal.timeout(3000),redirect:"manual"}); json(200,{health:[{name:"Engine inspection",status:"pass",detail:"Authenticated engine inspection endpoint is active."},{name:"Configured upstream",status:response.status < 500 ? "pass":"warn",detail:"Upstream responded HTTP "+response.status+" in "+(Date.now()-started)+"ms."}]}); }
-    catch(e) { json(200,{health:[{name:"Engine inspection",status:"pass",detail:"Authenticated engine inspection endpoint is active."},{name:"Configured upstream",status:"fail",detail:e instanceof Error?e.message:String(e)}]}); }
+    catch { json(200,{health:[{name:"Engine inspection",status:"pass",detail:"Authenticated engine inspection endpoint is active."},{name:"Configured upstream",status:"fail",detail:"Connection failed. Check the AgentGuard service logs for details."}]}); }
     return true;
   }
   if (pathname === "/__agentguard/diagnostics/logs" && req.method === "GET") { json(200,{entries:[],note:"The engine does not retain a diagnostics log stream. Runtime process logs remain in the service supervisor."}); return true; }

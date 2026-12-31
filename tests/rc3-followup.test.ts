@@ -7,7 +7,7 @@ import net from "node:net";
 import tls from "node:tls";
 import type { AddressInfo } from "node:net";
 import { createSqliteStore, type Store } from "../src/store.js";
-import { hashPayload, parseBody, tokenizePayload, jaccard, canonicalizePath, normalizePathForForwarding } from "../src/detectors.js";
+import { hashPayload, parseBody, tokenizePayload, jaccard, canonicalizePath, normalizePathForForwarding, extractApiKey, hasConflictingApiCredentials } from "../src/detectors.js";
 import { validateConfig, defaultConfig, loadConfig, type AgentGuardConfig } from "../src/config.js";
 import { isGloballyRoutableAddress, runValidation } from "../src/validators.js";
 import { createProxyServer } from "../src/proxy.js";
@@ -91,6 +91,18 @@ describe("RC3 remaining review findings",()=>{
     expect(arabic.length).toBeGreaterThan(1);expect(cjk).toContain("\u6771\u4eac");expect(emoji).toContain("\u{1F680}");
     const escapedCjk=parseBody(Buffer.from('{"text":"\\u6771\\u4eac\\u99c5\\u3067\\u98df\\u4e8b"}'),"application/json");expect(tokenizePayload(escapedCjk)).toEqual(cjk);
     expect(jaccard([],[])).toBe(0);expect(jaccard(arabic,tokenizePayload(parseBody(Buffer.from(JSON.stringify({text:arabicText})),"application/json")))).toBe(1);
+  });
+  it("parses API-key authorization schemes without backtracking regexes",()=>{
+    expect(extractApiKey({authorization:"Bearer\t\tsecret-token"})).toBe("secret-token");
+    expect(extractApiKey({authorization:"ApiKey   secret-token  "})).toBe("secret-token");
+    expect(extractApiKey({authorization:"Basic secret-token"})).toBeNull();
+    expect(extractApiKey({authorization:"Bearer\t\t"})).toBeNull();
+    expect(hasConflictingApiCredentials({"x-api-key":"one",authorization:"Bearer two"})).toBe(true);
+    expect(hasConflictingApiCredentials({"x-api-key":"one",authorization:"ApiKey one"})).toBe(false);
+    expect(extractApiKey({authorization:"Bearer" + "\t".repeat(12000) + "token"})).toBe("token");
+  });
+  it("trims path suffix dots and spaces with linear scanning",()=>{
+    expect(canonicalizePath("/admin" + ". ".repeat(20000) + "/safe")).toBe("/admin/safe");
   });
   it("preserves literal percent escapes and rejects double-encoded traversal delimiters",()=>{
     expect(canonicalizePath("/API/Customers/ABC123")).toBe("/api/customers/abc123");
@@ -321,7 +333,7 @@ describe("RC3 remaining review findings",()=>{
   it("rejects direct TLS and HTTP/2 prior-knowledge traffic at the documented HTTP/1.1 boundary",async()=>{
     let upstreamHits=0;const target=createServer((req,res)=>{upstreamHits++;req.resume();res.end("unexpected");});servers.push(target);const port=await listen(target);const proxy=createProxyServer(base({targetUrl:`http://127.0.0.1:${port}`}),newStore());const addr=await proxy.listen();
     try{
-      const tlsResult=await new Promise<string>(resolve=>{const socket=tls.connect({host:"127.0.0.1",port:addr.port,rejectUnauthorized:false});const timer=setTimeout(()=>{socket.destroy();resolve("timeout");},1500);socket.once("secureConnect",()=>{clearTimeout(timer);socket.destroy();resolve("accepted");});socket.once("error",()=>{clearTimeout(timer);resolve("rejected");});});
+      const tlsResult=await new Promise<string>(resolve=>{const socket=tls.connect({host:"127.0.0.1",port:addr.port});const timer=setTimeout(()=>{socket.destroy();resolve("timeout");},1500);socket.once("secureConnect",()=>{clearTimeout(timer);socket.destroy();resolve("accepted");});socket.once("error",()=>{clearTimeout(timer);resolve("rejected");});});
       const h2Result=await new Promise<string>(resolve=>{const socket=net.connect(addr.port,"127.0.0.1");let response="";const timer=setTimeout(()=>{socket.destroy();resolve(response);},1500);socket.once("connect",()=>socket.write("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"));socket.on("data",chunk=>response+=chunk.toString("latin1"));socket.once("close",()=>{clearTimeout(timer);resolve(response);});socket.once("error",()=>{clearTimeout(timer);resolve(response);});});
       expect(tlsResult).toBe("rejected");expect(h2Result).toContain("400");expect(upstreamHits).toBe(0);
     }finally{await proxy.close();}
