@@ -1,10 +1,8 @@
-## [1.0.0-beta.2] - 2026-12-31
+## [1.0.0-beta.1] - 2026-12-31 (updated)
 
 - Fixed MCP duplicate-write bypasses caused by SDK-generated `params._meta.progressToken` values. Fingerprints ignore only that transport token (and the JSON-RPC request ID); other MCP metadata and tool arguments remain part of the fingerprint.
 - Reject unverified requests from headers before reading request bodies when `requireVerifiedKeys: true`, preventing unauthenticated slow clients from occupying the bounded body-reader slots.
 - Added a real official MCP SDK regression: five identical `tools/call` requests with an `onprogress` handler execute the transfer once and block the remaining four. Added a 40-connection stalled unauthenticated request regression.
-
-## [1.0.0-beta.1] - 2026-12-30
 
 - First public beta for developer evaluation. Includes the RC3 execution-safety hardening pass, self-hosted HTTP proxy, Node.js middleware, API/HTTP MCP example, optional desktop dashboard, and structured developer feedback routes.
 - Beta testers should start in observe mode, use synthetic data and non-production credentials, and report reproducible defects through GitHub Issues. This release is not security-certified and is not a production security guarantee.
